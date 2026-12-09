@@ -121,6 +121,7 @@ jobs:
           APP_VERSION_CODE: ${{ steps.meta.outputs.seq }}
           APP_VERSION_NAME: ${{ steps.meta.outputs.version }}
         run: |
+          rm -f capacitor.config.ts
           npm install @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android

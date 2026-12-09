@@ -4,18 +4,14 @@ import { FINANSIALKU_APPS_SCRIPT } from './appsScriptCode';
 export const FINALSIALQUU_PACKAGE_ID = 'com.zulhanpedia.finansialquu';
 export const FINALSIALQUU_APP_NAME = 'FinansialQuu';
 
-export const CAPACITOR_CONFIG = `import type { CapacitorConfig } from '@capacitor/cli';
-
-const config: CapacitorConfig = {
-  appId: 'com.zulhanpedia.finansialquu',
-  appName: 'FinansialQuu',
-  webDir: 'dist',
-  server: {
-    androidScheme: 'https'
+export const CAPACITOR_CONFIG = `{
+  "appId": "com.zulhanpedia.finansialquu",
+  "appName": "FinansialQuu",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
   }
-};
-
-export default config;
+}
 `;
 
 export const PORTABLE_PACKAGE_JSON = `{
@@ -45,7 +41,7 @@ export const PORTABLE_PACKAGE_JSON = `{
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "tailwindcss": "^4.3.3",
-    "typescript": "^7.0.2",
+    "typescript": "^5.8.3",
     "vite-plugin-pwa": "^2.0.0"
   }
 }
@@ -489,6 +485,7 @@ jobs:
           APP_VERSION_CODE: \${{ steps.meta.outputs.seq }}
           APP_VERSION_NAME: \${{ steps.meta.outputs.version }}
         run: |
+          rm -f capacitor.config.ts
           npm install @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
@@ -613,7 +610,7 @@ export async function downloadTermuxGitHubBundle(): Promise<void> {
 
   const zip = new JSZip();
   zip.file('Code.gs', FINANSIALKU_APPS_SCRIPT);
-  zip.file('capacitor.config.ts', CAPACITOR_CONFIG);
+  zip.file('capacitor.config.json', CAPACITOR_CONFIG);
   zip.file('scripts/setup-android-apk.mjs', SETUP_ANDROID_APK_SCRIPT);
   zip.file('.github/workflows/build-apk.yml', GITHUB_WORKFLOW_APK);
   zip.file('TERMUX_GITHUB_GUIDE.md', TERMUX_GUIDE);

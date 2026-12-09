@@ -1,0 +1,8 @@
+{
+  "appId": "com.zulhanpedia.finansialquu",
+  "appName": "FinansialQuu",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

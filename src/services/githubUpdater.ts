@@ -133,7 +133,7 @@ export async function downloadAndInstallApk(params: {
   message: string;
 }> {
   const { apkUrl, version, onProgress } = params;
-  const fileName = `FinalsialQuu-v${normalizeVersion(version)}.apk`;
+  const fileName = `FinansialQuu-v${normalizeVersion(version)}.apk`;
   const bridge = window as unknown as CapacitorWindowBridge;
   const plugin = bridge?.Capacitor?.Plugins?.ApkInstaller;
 
@@ -157,7 +157,7 @@ export async function downloadAndInstallApk(params: {
           needsPermission: true,
           message:
             res.message ||
-            'Izinkan "Install aplikasi tidak dikenal" untuk FinalsialQuu di Pengaturan Android, lalu tekan Install lagi.',
+            'Izinkan "Install aplikasi tidak dikenal" untuk FinansialQuu di Pengaturan Android, lalu tekan Install lagi.',
         };
       }
 

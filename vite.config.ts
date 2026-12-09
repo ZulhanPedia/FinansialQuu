@@ -14,8 +14,8 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         id: '/',
-        name: 'FinalsialQuu — Catatan Keuangan & Tabungan',
-        short_name: 'FinalsialQuu',
+        name: 'FinansialQuu — Catatan Keuangan & Tabungan',
+        short_name: 'FinansialQuu',
         description: 'Aplikasi pencatat keuangan pribadi, scan struk offline, dan sinkronisasi Google Spreadsheet di perangkat Anda.',
         theme_color: '#2563EB',
         background_color: '#ECEEF1',

@@ -107,7 +107,7 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
     try {
       await downloadTermuxGitHubBundle();
       setStatusMessage(
-        'Paket lengkap FinalsialQuu (.zip) berisi source code, Capacitor Android, workflow rilis berurutan GitHub Actions, & Code.gs berhasil diunduh.'
+        'Paket lengkap FinansialQuu (.zip) berisi source code, Capacitor Android, workflow rilis berurutan GitHub Actions, & Code.gs berhasil diunduh.'
       );
     } catch {
       setStatusError('Gagal membuat file zip paket proyek.');
@@ -170,7 +170,7 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">Versi Terpasang</p>
               <p className="text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                FinalsialQuu v{updateConfig.currentVersion}
+                FinansialQuu v{updateConfig.currentVersion}
               </p>
             </div>
           </div>

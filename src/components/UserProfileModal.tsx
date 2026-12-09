@@ -62,7 +62,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </span>
             <div>
               <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                {preferences.isLoggedIn ? 'Profil Pengguna FinalsialQuu' : 'Masuk ke FinalsialQuu'}
+                {preferences.isLoggedIn ? 'Profil Pengguna FinansialQuu' : 'Masuk ke FinansialQuu'}
               </h3>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 Identitas pemilik catatan keuangan di perangkat ini

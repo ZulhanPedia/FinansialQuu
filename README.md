@@ -1,4 +1,4 @@
-# FinalsialQuu
+# FinansialQuu
 
 Package ID Android: `com.zulhanpedia.finansialquu`
 

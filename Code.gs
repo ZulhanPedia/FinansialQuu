@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * FinalsialQuu - Google Apps Script Bridge (Opsi B: Spreadsheet Pribadi)
+ * FinansialQuu - Google Apps Script Bridge (Opsi B: Spreadsheet Pribadi)
  * ============================================================================
  * Cara Pasang (1-2 Menit):
  * 1. Buat Google Spreadsheet baru di Google Drive Anda.
@@ -21,7 +21,7 @@ var CURRENCY_FMT = '"Rp "#,##0';
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('FinalsialQuu')
+    .createMenu('FinansialQuu')
     .addItem('Siapkan Semua Tab Otomatis', 'ensureAllSheets')
     .addToUi();
 }
@@ -84,7 +84,7 @@ function ensureAllSheets() {
     });
   });
 
-  // Hapus Sheet1 bawaan jika kosong dan tab FinalsialQuu sudah ada
+  // Hapus Sheet1 bawaan jika kosong dan tab FinansialQuu sudah ada
   var sheet1 = ss.getSheetByName('Sheet1');
   if (sheet1 && ss.getSheets().length > 1 && sheet1.getLastRow() === 0) {
     ss.deleteSheet(sheet1);
@@ -116,7 +116,7 @@ function doGet(e) {
     if (action === 'ping') {
       return jsonOut({
         ok: true,
-        service: 'FinalsialQuu Spreadsheet Bridge',
+        service: 'FinansialQuu Spreadsheet Bridge',
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
         timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')

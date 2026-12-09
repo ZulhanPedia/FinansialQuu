@@ -150,7 +150,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
             <AppLogo sizeClass="w-14 h-14" />
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-                FinalsialQuu
+                FinansialQuu
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Catatan Keuangan Pribadi — Mulai Bersih di Perangkat Anda
@@ -303,7 +303,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
               ) : (
                 <>
                   <Lock className="w-4 h-4" />
-                  {submitting ? 'Memeriksa...' : 'Masuk ke FinalsialQuu'}
+                  {submitting ? 'Memeriksa...' : 'Masuk ke FinansialQuu'}
                 </>
               )}
             </button>

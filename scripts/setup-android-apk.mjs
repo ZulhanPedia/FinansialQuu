@@ -65,7 +65,7 @@ public class ApkInstallerPlugin extends Plugin {
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         String apkUrl = call.getString("url");
-        String fileName = call.getString("fileName", "FinalsialQuu-update.apk");
+        String fileName = call.getString("fileName", "FinansialQuu-update.apk");
         if (apkUrl == null || apkUrl.trim().isEmpty()) {
             call.reject("URL file APK tidak valid.");
             return;
@@ -83,7 +83,7 @@ public class ApkInstallerPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("launched", false);
             res.put("needsPermission", true);
-            res.put("message", "Aktifkan izin Sumber Tidak Dikenal untuk FinalsialQuu, lalu tekan Install lagi.");
+            res.put("message", "Aktifkan izin Sumber Tidak Dikenal untuk FinansialQuu, lalu tekan Install lagi.");
             call.resolve(res);
             return;
         }
@@ -179,7 +179,7 @@ if (fs.existsSync(mainActivityPath)) {
       );
     }
     act = act.replace(
-      'public class MainActivity extends BridgeActivity {}',
+      /public class MainActivity extends BridgeActivity\s*\{\s*\}/,
       `public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -201,9 +201,9 @@ if (fs.existsSync(mainActivityPath)) {
 // 5. Enforce Android 10+ (minSdkVersion 29), targetSdk 35, versionCode/versionName, and release signing
 if (fs.existsSync(variablesGradlePath)) {
   let vars = fs.readFileSync(variablesGradlePath, 'utf8');
-  vars = vars.replace(/minSdkVersions*=s*d+/, 'minSdkVersion = 29');
-  vars = vars.replace(/compileSdkVersions*=s*d+/, 'compileSdkVersion = 35');
-  vars = vars.replace(/targetSdkVersions*=s*d+/, 'targetSdkVersion = 35');
+  vars = vars.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 29');
+  vars = vars.replace(/compileSdkVersion\s*=\s*\d+/, 'compileSdkVersion = 35');
+  vars = vars.replace(/targetSdkVersion\s*=\s*\d+/, 'targetSdkVersion = 35');
   fs.writeFileSync(variablesGradlePath, vars, 'utf8');
 }
 
@@ -212,13 +212,13 @@ const vName = process.env.APP_VERSION_NAME;
 if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
   if (vCode) {
-    gradle = gradle.replace(/versionCodes+d+/, `versionCode ${vCode}`);
+    gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${vCode}`);
   }
   if (vName) {
-    gradle = gradle.replace(/versionNames+"[^"]+"/, `versionName "${vName}"`);
+    gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${vName}"`);
   }
-  gradle = gradle.replace(/minSdkVersions+(?:rootProject.ext.minSdkVersion|d+)/, 'minSdkVersion 29');
-  gradle = gradle.replace(/targetSdkVersions+(?:rootProject.ext.targetSdkVersion|d+)/, 'targetSdkVersion 35');
+  gradle = gradle.replace(/minSdkVersion\s+(?:rootProject\.ext\.minSdkVersion|\d+)/, 'minSdkVersion 29');
+  gradle = gradle.replace(/targetSdkVersion\s+(?:rootProject\.ext\.targetSdkVersion|\d+)/, 'targetSdkVersion 35');
 
   if (!gradle.includes('key.properties')) {
     const signingBlock = `
@@ -242,7 +242,7 @@ android {
 `;
     gradle = gradle.replace('android {', signingBlock);
     gradle = gradle.replace(
-      /buildTypess*{s*releases*{/,
+      /buildTypes\s*\{\s*release\s*\{/,
       `buildTypes {
         release {
             if (keystorePropertiesFile.exists()) {

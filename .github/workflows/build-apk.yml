@@ -1,4 +1,4 @@
-name: Build FinalsialQuu APK & Sequential Release
+name: Build FinansialQuu APK & Sequential Release
 
 on:
   push:
@@ -69,7 +69,7 @@ jobs:
             const defPath = "src/data/defaultData.ts";
             if (fs.existsSync(defPath)) {
               let content = fs.readFileSync(defPath, "utf8");
-              content = content.replace(/export const APP_VERSION = '[^']+';/, `export const APP_VERSION = '${v}';`);
+              content = content.replace(/export const APP_VERSION = [^;]+;/, "export const APP_VERSION = " + JSON.stringify(v) + ";");
               fs.writeFileSync(defPath, content);
             }
           ' "$VERSION"
@@ -84,22 +84,26 @@ jobs:
             COMMIT_LOGS="- Build otomatis rilis berurutan #${SEQ_NUM}"
           fi
 
-          APK_NAME="FinalsialQuu-#${SEQ_NUM}-v${VERSION}.apk"
-          RELEASE_NAME="FinalsialQuu #${SEQ_NUM} — v${VERSION}"
+          APK_NAME="FinansialQuu-#${SEQ_NUM}-v${VERSION}.apk"
+          RELEASE_NAME="FinansialQuu #${SEQ_NUM} — v${VERSION}"
 
-          {
-            echo "### ${RELEASE_NAME}"
-            echo ""
-            echo "- **Package ID**: `com.zulhanpedia.finansialquu`"
-            echo "- **Build Berurutan**: #${SEQ_NUM}"
-            echo "- **Versi**: `v${VERSION}`"
-            echo "- **Tanggal Build**: $(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo ""
-            echo "#### Log Perubahan:"
-            echo "${COMMIT_LOGS}"
-            echo ""
-            echo "Unduh file `.apk` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update & Kit APK** di dalam aplikasi FinalsialQuu."
-          } > RELEASE_BODY.md
+          RELEASE_NAME="$RELEASE_NAME" SEQ_NUM="$SEQ_NUM" VERSION="$VERSION" COMMIT_LOGS="$COMMIT_LOGS" node -e '
+            const fs = require("fs");
+            const body = [
+              "### " + process.env.RELEASE_NAME,
+              "",
+              "- **Package ID**: `com.zulhanpedia.finansialquu`",
+              "- **Build Berurutan**: #" + process.env.SEQ_NUM,
+              "- **Versi**: `v" + process.env.VERSION + "`",
+              "- **Tanggal Build**: " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+              "",
+              "#### Log Perubahan:",
+              process.env.COMMIT_LOGS || "-",
+              "",
+              "Unduh file `.apk` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update Aplikasi** di dalam aplikasi FinansialQuu."
+            ].join("\n") + "\n";
+            fs.writeFileSync("RELEASE_BODY.md", body);
+          '
 
           echo "seq=${SEQ_NUM}" >> $GITHUB_OUTPUT
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
@@ -117,7 +121,7 @@ jobs:
           APP_VERSION_CODE: ${{ steps.meta.outputs.seq }}
           APP_VERSION_NAME: ${{ steps.meta.outputs.version }}
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi

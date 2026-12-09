@@ -42,7 +42,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         <div className="h-11 px-4 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.02]">
           <FinderTrafficLights />
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            FinalsialQuu — Kunci Keamanan
+            FinansialQuu — Kunci Keamanan
           </span>
           <Lock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
         </div>
@@ -52,7 +52,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
 
           <div>
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-              FinalsialQuu Terkunci
+              FinansialQuu Terkunci
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Masukkan PIN untuk membuka catatan {userName || 'Anda'}

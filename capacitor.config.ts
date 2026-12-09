@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.zulhanpedia.finansialquu',
-  appName: 'FinalsialQuu',
+  appName: 'FinansialQuu',
   webDir: 'dist',
   server: {
     androidScheme: 'https'

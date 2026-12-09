@@ -2,13 +2,13 @@ import JSZip from 'jszip';
 import { FINANSIALKU_APPS_SCRIPT } from './appsScriptCode';
 
 export const FINALSIALQUU_PACKAGE_ID = 'com.zulhanpedia.finansialquu';
-export const FINALSIALQUU_APP_NAME = 'FinalsialQuu';
+export const FINALSIALQUU_APP_NAME = 'FinansialQuu';
 
 export const CAPACITOR_CONFIG = `import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.zulhanpedia.finansialquu',
-  appName: 'FinalsialQuu',
+  appName: 'FinansialQuu',
   webDir: 'dist',
   server: {
     androidScheme: 'https'
@@ -19,7 +19,7 @@ export default config;
 `;
 
 export const PORTABLE_PACKAGE_JSON = `{
-  "name": "finalsialquu",
+  "name": "finansialquu",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -67,8 +67,8 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         id: '/',
-        name: 'FinalsialQuu — Catatan Keuangan & Tabungan',
-        short_name: 'FinalsialQuu',
+        name: 'FinansialQuu — Catatan Keuangan & Tabungan',
+        short_name: 'FinansialQuu',
         description: 'Aplikasi pencatat keuangan pribadi, scan struk offline, dan sinkronisasi Google Spreadsheet di perangkat Anda.',
         theme_color: '#2563EB',
         background_color: '#ECEEF1',
@@ -175,7 +175,7 @@ public class ApkInstallerPlugin extends Plugin {
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         String apkUrl = call.getString("url");
-        String fileName = call.getString("fileName", "FinalsialQuu-update.apk");
+        String fileName = call.getString("fileName", "FinansialQuu-update.apk");
         if (apkUrl == null || apkUrl.trim().isEmpty()) {
             call.reject("URL file APK tidak valid.");
             return;
@@ -193,7 +193,7 @@ public class ApkInstallerPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("launched", false);
             res.put("needsPermission", true);
-            res.put("message", "Aktifkan izin Sumber Tidak Dikenal untuk FinalsialQuu, lalu tekan Install lagi.");
+            res.put("message", "Aktifkan izin Sumber Tidak Dikenal untuk FinansialQuu, lalu tekan Install lagi.");
             call.resolve(res);
             return;
         }
@@ -289,7 +289,7 @@ if (fs.existsSync(mainActivityPath)) {
       );
     }
     act = act.replace(
-      'public class MainActivity extends BridgeActivity {}',
+      /public class MainActivity extends BridgeActivity\\s*\\{\\s*\\}/,
       \`public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -311,9 +311,9 @@ if (fs.existsSync(mainActivityPath)) {
 // 5. Enforce Android 10+ (minSdkVersion 29), targetSdk 35, versionCode/versionName, and release signing
 if (fs.existsSync(variablesGradlePath)) {
   let vars = fs.readFileSync(variablesGradlePath, 'utf8');
-  vars = vars.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 29');
-  vars = vars.replace(/compileSdkVersion\s*=\s*\d+/, 'compileSdkVersion = 35');
-  vars = vars.replace(/targetSdkVersion\s*=\s*\d+/, 'targetSdkVersion = 35');
+  vars = vars.replace(/minSdkVersion\\s*=\\s*\\d+/, 'minSdkVersion = 29');
+  vars = vars.replace(/compileSdkVersion\\s*=\\s*\\d+/, 'compileSdkVersion = 35');
+  vars = vars.replace(/targetSdkVersion\\s*=\\s*\\d+/, 'targetSdkVersion = 35');
   fs.writeFileSync(variablesGradlePath, vars, 'utf8');
 }
 
@@ -322,13 +322,13 @@ const vName = process.env.APP_VERSION_NAME;
 if (fs.existsSync(appGradlePath)) {
   let gradle = fs.readFileSync(appGradlePath, 'utf8');
   if (vCode) {
-    gradle = gradle.replace(/versionCode\s+\d+/, \`versionCode \${vCode}\`);
+    gradle = gradle.replace(/versionCode\\s+\\d+/, \`versionCode \${vCode}\`);
   }
   if (vName) {
-    gradle = gradle.replace(/versionName\s+"[^"]+"/, \`versionName "\${vName}"\`);
+    gradle = gradle.replace(/versionName\\s+"[^"]+"/, \`versionName "\${vName}"\`);
   }
-  gradle = gradle.replace(/minSdkVersion\s+(?:rootProject\.ext\.minSdkVersion|\d+)/, 'minSdkVersion 29');
-  gradle = gradle.replace(/targetSdkVersion\s+(?:rootProject\.ext\.targetSdkVersion|\d+)/, 'targetSdkVersion 35');
+  gradle = gradle.replace(/minSdkVersion\\s+(?:rootProject\\.ext\\.minSdkVersion|\\d+)/, 'minSdkVersion 29');
+  gradle = gradle.replace(/targetSdkVersion\\s+(?:rootProject\\.ext\\.targetSdkVersion|\\d+)/, 'targetSdkVersion 35');
 
   if (!gradle.includes('key.properties')) {
     const signingBlock = \`
@@ -352,7 +352,7 @@ android {
 \`;
     gradle = gradle.replace('android {', signingBlock);
     gradle = gradle.replace(
-      /buildTypes\s*\{\s*release\s*\{/,
+      /buildTypes\\s*\\{\\s*release\\s*\\{/,
       \`buildTypes {
         release {
             if (keystorePropertiesFile.exists()) {
@@ -366,7 +366,7 @@ android {
 console.log('Android 10+ (minSdk 29) APK installer setup complete for com.zulhanpedia.finansialquu');
 `;
 
-export const GITHUB_WORKFLOW_APK = `name: Build FinalsialQuu APK & Sequential Release
+export const GITHUB_WORKFLOW_APK = `name: Build FinansialQuu APK & Sequential Release
 
 on:
   push:
@@ -437,7 +437,7 @@ jobs:
             const defPath = "src/data/defaultData.ts";
             if (fs.existsSync(defPath)) {
               let content = fs.readFileSync(defPath, "utf8");
-              content = content.replace(/export const APP_VERSION = \x27[^\x27]+\x27;/, \`export const APP_VERSION = \x27\${v}\x27;\`);
+              content = content.replace(/export const APP_VERSION = [^;]+;/, "export const APP_VERSION = " + JSON.stringify(v) + ";");
               fs.writeFileSync(defPath, content);
             }
           ' "\$VERSION"
@@ -452,22 +452,26 @@ jobs:
             COMMIT_LOGS="- Build otomatis rilis berurutan #\${SEQ_NUM}"
           fi
 
-          APK_NAME="FinalsialQuu-#\${SEQ_NUM}-v\${VERSION}.apk"
-          RELEASE_NAME="FinalsialQuu #\${SEQ_NUM} — v\${VERSION}"
+          APK_NAME="FinansialQuu-#\${SEQ_NUM}-v\${VERSION}.apk"
+          RELEASE_NAME="FinansialQuu #\${SEQ_NUM} — v\${VERSION}"
 
-          {
-            echo "### \${RELEASE_NAME}"
-            echo ""
-            echo "- **Package ID**: \`com.zulhanpedia.finansialquu\`"
-            echo "- **Build Berurutan**: #\${SEQ_NUM}"
-            echo "- **Versi**: \`v\${VERSION}\`"
-            echo "- **Tanggal Build**: \$(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo ""
-            echo "#### Log Perubahan:"
-            echo "\${COMMIT_LOGS}"
-            echo ""
-            echo "Unduh file \`.apk\` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update & Kit APK** di dalam aplikasi FinalsialQuu."
-          } > RELEASE_BODY.md
+          RELEASE_NAME="\$RELEASE_NAME" SEQ_NUM="\$SEQ_NUM" VERSION="\$VERSION" COMMIT_LOGS="\$COMMIT_LOGS" node -e '
+            const fs = require("fs");
+            const body = [
+              "### " + process.env.RELEASE_NAME,
+              "",
+              "- **Package ID**: \`com.zulhanpedia.finansialquu\`",
+              "- **Build Berurutan**: #" + process.env.SEQ_NUM,
+              "- **Versi**: \`v" + process.env.VERSION + "\`",
+              "- **Tanggal Build**: " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+              "",
+              "#### Log Perubahan:",
+              process.env.COMMIT_LOGS || "-",
+              "",
+              "Unduh file \`.apk\` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update Aplikasi** di dalam aplikasi FinansialQuu."
+            ].join("\\n") + "\\n";
+            fs.writeFileSync("RELEASE_BODY.md", body);
+          '
 
           echo "seq=\${SEQ_NUM}" >> \$GITHUB_OUTPUT
           echo "version=\${VERSION}" >> \$GITHUB_OUTPUT
@@ -485,7 +489,7 @@ jobs:
           APP_VERSION_CODE: \${{ steps.meta.outputs.seq }}
           APP_VERSION_NAME: \${{ steps.meta.outputs.version }}
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -544,7 +548,7 @@ jobs:
           files: release_output/\${{ steps.meta.outputs.apk_name }}
 `;
 
-export const TERMUX_GUIDE = `# Panduan Build APK FinalsialQuu (Android 10+ / minSdk 29)
+export const TERMUX_GUIDE = `# Panduan Build APK FinansialQuu (Android 10+ / minSdk 29)
 
 - **Package ID**: \`com.zulhanpedia.finansialquu\`
 - **Target Repositori**: \`https://github.com/ZulhanPedia/FinansialQuu\`
@@ -566,11 +570,11 @@ Lalu buka **GitHub Repo → Settings → Secrets and variables → Actions** pad
 
 ## 2. Ekstrak ZIP & Push ke GitHub
 \`\`\`bash
-mkdir -p ~/finalsialquu && cd ~/finalsialquu
-unzip ~/downloads/FinalsialQuu-Termux-GitHub-APK.zip
+mkdir -p ~/finansialquu && cd ~/finansialquu
+unzip ~/downloads/FinansialQuu-Termux-GitHub-APK.zip
 git init
 git add .
-git commit -m "Rilis FinalsialQuu Android 10+"
+git commit -m "Rilis FinansialQuu Android 10+"
 git branch -M main
 git remote add origin https://github.com/ZulhanPedia/FinansialQuu.git
 git push -u origin main
@@ -578,7 +582,7 @@ git push -u origin main
 
 ## 3. Auto-Update di Dalam Aplikasi + Log Pembaruan
 Setiap kali \`git push\` ke \`main\`:
-- GitHub Actions otomatis menaikkan \`versionCode\`, menamai rilis berurutan (**\`FinalsialQuu #1 — v1.0.1\`**, **\`#2 — v1.0.2\`**, dst.), menulis log perubahan, dan melampirkan file \`.apk\` (Android 10+).
+- GitHub Actions otomatis menaikkan \`versionCode\`, menamai rilis berurutan (**\`FinansialQuu #1 — v1.0.1\`**, **\`#2 — v1.0.2\`**, dst.), menulis log perubahan, dan melampirkan file \`.apk\` (Android 10+).
 - Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di \`ZulhanPedia/FinansialQuu\`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.
 `;
 
@@ -594,7 +598,7 @@ export async function downloadTermuxGitHubBundle(): Promise<void> {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = 'FinalsialQuu-Termux-GitHub-APK.zip';
+          a.download = 'FinansialQuu-Termux-GitHub-APK.zip';
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -618,7 +622,7 @@ export async function downloadTermuxGitHubBundle(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'FinalsialQuu-APK-Kit.zip';
+  a.download = 'FinansialQuu-APK-Kit.zip';
   document.body.appendChild(a);
   a.click();
   a.remove();

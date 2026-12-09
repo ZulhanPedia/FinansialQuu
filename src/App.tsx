@@ -155,7 +155,7 @@ export function App() {
             fromVersion: prevInstalled,
             toVersion: APP_VERSION,
             releaseTitle:
-              parsed?.updateConfig?.latestRelease?.name || `FinalsialQuu v${APP_VERSION}`,
+              parsed?.updateConfig?.latestRelease?.name || `FinansialQuu v${APP_VERSION}`,
             notes: matchedNotes,
           };
         }
@@ -211,7 +211,7 @@ export function App() {
                   fromVersion: prevInstalled,
                   toVersion: APP_VERSION,
                   releaseTitle:
-                    parsed.updateConfig?.latestRelease?.name || `FinalsialQuu v${APP_VERSION}`,
+                    parsed.updateConfig?.latestRelease?.name || `FinansialQuu v${APP_VERSION}`,
                   notes: matchedNotes,
                   kind: 'updated' as const,
                 },

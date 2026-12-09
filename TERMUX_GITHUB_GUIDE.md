@@ -1,4 +1,4 @@
-# Panduan Build APK FinalsialQuu (Android 10+ / minSdk 29)
+# Panduan Build APK FinansialQuu (Android 10+ / minSdk 29)
 
 - **Package ID**: `com.zulhanpedia.finansialquu`
 - **Target Repositori**: `https://github.com/ZulhanPedia/FinansialQuu`
@@ -20,11 +20,11 @@ Lalu buka **GitHub Repo → Settings → Secrets and variables → Actions** pad
 
 ## 2. Ekstrak ZIP & Push ke GitHub
 ```bash
-mkdir -p ~/finalsialquu && cd ~/finalsialquu
-unzip ~/downloads/FinalsialQuu-Termux-GitHub-APK.zip
+mkdir -p ~/finansialquu && cd ~/finansialquu
+unzip ~/downloads/FinansialQuu-Termux-GitHub-APK.zip
 git init
 git add .
-git commit -m "Rilis FinalsialQuu Android 10+"
+git commit -m "Rilis FinansialQuu Android 10+"
 git branch -M main
 git remote add origin https://github.com/ZulhanPedia/FinansialQuu.git
 git push -u origin main
@@ -32,5 +32,5 @@ git push -u origin main
 
 ## 3. Auto-Update di Dalam Aplikasi + Log Pembaruan
 Setiap kali `git push` ke `main`:
-- GitHub Actions otomatis menaikkan `versionCode`, menamai rilis berurutan (**`FinalsialQuu #1 — v1.0.1`**, **`#2 — v1.0.2`**, dst.), menulis log perubahan, dan melampirkan file `.apk` (Android 10+).
+- GitHub Actions otomatis menaikkan `versionCode`, menamai rilis berurutan (**`FinansialQuu #1 — v1.0.1`**, **`#2 — v1.0.2`**, dst.), menulis log perubahan, dan melampirkan file `.apk` (Android 10+).
 - Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di `ZulhanPedia/FinansialQuu`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.

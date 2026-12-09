@@ -3,10 +3,8 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
-  FolderArchive,
   GitBranch,
   History,
-  PackageCheck,
   RefreshCw,
   Smartphone,
 } from 'lucide-react';
@@ -15,7 +13,6 @@ import {
   downloadAndInstallApk,
   formatCleanReleaseNotes,
   isNewerVersion,
-  isPreviewWebEnvironment,
 } from '../services/githubUpdater';
 import { UpdateConfig, UpdateLogEntry } from '../types/finance';
 
@@ -40,7 +37,6 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
   const [installProgress, setInstallProgress] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [zipLoading, setZipLoading] = useState(false);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -101,30 +97,11 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
     }
   };
 
-  const handleDownloadZipKit = async () => {
-    if (!isPreviewWebEnvironment()) return;
-    setZipLoading(true);
-    setStatusMessage(null);
-    setStatusError(null);
-    try {
-      const { downloadTermuxGitHubBundle } = await import('../services/apkPackageExporter');
-      await downloadTermuxGitHubBundle();
-      setStatusMessage(
-        'Paket lengkap FinansialQuu (.zip) berisi source code, Capacitor Android, workflow rilis berurutan GitHub Actions, & Code.gs berhasil diunduh.'
-      );
-    } catch {
-      setStatusError('Gagal membuat file zip paket proyek.');
-    } finally {
-      setZipLoading(false);
-    }
-  };
-
   const hasNewer =
     updateConfig.latestRelease &&
     isNewerVersion(updateConfig.latestRelease.version, updateConfig.currentVersion);
 
   const nativeApkAvailable = canInstallApkNatively();
-  const showProjectZip = isPreviewWebEnvironment();
 
   return (
     <div className="space-y-5">
@@ -133,40 +110,9 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
           Update Aplikasi
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          {showProjectZip
-            ? 'Cek versi terbaru dari GitHub, pasang pembaruan langsung di aplikasi, & unduh file proyek (.zip)'
-            : 'Cek versi terbaru dan pasang pembaruan langsung dari dalam aplikasi'}
+          Cek versi terbaru dan pasang pembaruan langsung dari dalam aplikasi
         </p>
       </div>
-
-      {/* Prominent Full Project + APK Kit ZIP Card (Preview Web Only) */}
-      {showProjectZip && (
-        <section className="rounded-2xl bg-gradient-to-br from-blue-600 to-blue-800 text-white p-5 shadow-md space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1 max-w-xl">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-100">
-                <PackageCheck className="w-3.5 h-3.5" />
-                Untuk Android 10 ke atas
-              </div>
-              <h2 className="text-base font-bold">
-                Unduh Paket Lengkap Proyek & Pembuat APK (.zip)
-              </h2>
-              <p className="text-xs text-blue-100 leading-relaxed">
-                Berisi seluruh kode aplikasi siap upload ke GitHub untuk membuat file APK Android 10+ yang bisa di-update langsung tanpa menghapus data Anda.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleDownloadZipKit}
-              disabled={zipLoading}
-              className="px-4 py-2.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-70 text-xs font-bold flex items-center gap-2 whitespace-nowrap shadow-xs shrink-0"
-            >
-              <FolderArchive className="w-4 h-4" />
-              {zipLoading ? 'Menyiapkan Zip...' : 'Unduh Paket ZIP Lengkap'}
-            </button>
-          </div>
-        </section>
-      )}
 
       {/* Current Version & GitHub Repo */}
       <section className="rounded-2xl bg-white dark:bg-[#181B22] border border-black/[0.08] dark:border-white/[0.1] p-5 space-y-4">

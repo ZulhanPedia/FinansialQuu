@@ -54,34 +54,40 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const isApkBuild = process.env.VITE_BUILD_TARGET === 'apk';
+
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
-      manifest: {
-        id: '/',
-        name: 'FinansialQuu — Catatan Keuangan & Tabungan',
-        short_name: 'FinansialQuu',
-        description: 'Aplikasi pencatat keuangan pribadi, scan struk offline, dan sinkronisasi Google Spreadsheet di perangkat Anda.',
-        theme_color: '#2563EB',
-        background_color: '#ECEEF1',
-        display: 'standalone',
-        start_url: '/',
-        scope: '/',
-        icons: [
-          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    ...(!isApkBuild
+      ? [
+          VitePWA({
+            registerType: 'autoUpdate',
+            includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+            manifest: {
+              id: '/',
+              name: 'FinansialQuu — Catatan Keuangan & Tabungan',
+              short_name: 'FinansialQuu',
+              description: 'Aplikasi pencatat keuangan pribadi, scan struk offline, dan sinkronisasi Google Spreadsheet di perangkat Anda.',
+              theme_color: '#2563EB',
+              background_color: '#ECEEF1',
+              display: 'standalone',
+              start_url: '/',
+              scope: '/',
+              icons: [
+                { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+                { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+                { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+              ]
+            },
+            workbox: {
+              maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+              globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
+            }
+          })
         ]
-      },
-      workbox: {
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
-      }
-    }),
+      : []),
     {
       name: 'copy-unbundled-src-assets',
       apply: 'build',
@@ -92,6 +98,21 @@ export default defineConfig({
         const distAssets = path.resolve(distDir, 'src/assets');
         if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
           fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+        }
+        if (isApkBuild && fs.existsSync(distDir)) {
+          const cleanupSw = [
+            'self.addEventListener("install", () => self.skipWaiting());',
+            'self.addEventListener("activate", (event) => {',
+            '  event.waitUntil(',
+            '    caches.keys()',
+            '      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))',
+            '      .then(() => self.registration.unregister())',
+            '      .then(() => self.clients.matchAll())',
+            '      .then((clients) => clients.forEach((c) => c.navigate(c.url)))',
+            '  );',
+            '});'
+          ].join('\\n') + '\\n';
+          fs.writeFileSync(path.join(distDir, 'sw.js'), cleanupSw, 'utf8');
         }
       }
     }
@@ -274,35 +295,37 @@ public class ApkInstallerPlugin extends Plugin {
 \`;
 fs.writeFileSync(pluginPath, pluginJava, 'utf8');
 
-// 4. Register ApkInstallerPlugin in MainActivity.java
-if (fs.existsSync(mainActivityPath)) {
-  let act = fs.readFileSync(mainActivityPath, 'utf8');
-  if (!act.includes('ApkInstallerPlugin')) {
-    if (!act.includes('android.os.Bundle')) {
-      act = act.replace(
-        'import com.getcapacitor.BridgeActivity;',
-        'import android.os.Bundle;\\nimport com.getcapacitor.BridgeActivity;'
-      );
-    }
-    act = act.replace(
-      /public class MainActivity extends BridgeActivity\\s*\\{\\s*\\}/,
-      \`public class MainActivity extends BridgeActivity {
+// 4. Register ApkInstallerPlugin & Android back-gesture history handling in MainActivity.java
+const mainActivityJava = \`package com.zulhanpedia.finansialquu;
+
+import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ApkInstallerPlugin.class);
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null
+                        && getBridge().getWebView() != null
+                        && getBridge().getWebView().canGoBack()) {
+                    getBridge().getWebView().goBack();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
     }
-}\`
-    );
-    if (!act.includes('registerPlugin(ApkInstallerPlugin.class)')) {
-      act = act.replace(
-        'super.onCreate(savedInstanceState);',
-        'registerPlugin(ApkInstallerPlugin.class);\\n        super.onCreate(savedInstanceState);'
-      );
-    }
-    fs.writeFileSync(mainActivityPath, act, 'utf8');
-  }
 }
+\`;
+fs.mkdirSync(mainJavaDir, { recursive: true });
+fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
 
 // 5. Enforce Android 10+ (minSdkVersion 29), targetSdk 35, versionCode/versionName, and release signing
 if (fs.existsSync(variablesGradlePath)) {

@@ -29,6 +29,7 @@ import { DebtsView } from './components/DebtsView';
 import { MoreMenuView } from './components/MoreMenuView';
 import { PinLockScreen } from './components/PinLockScreen';
 import { PreferencesSecurityView } from './components/PreferencesSecurityView';
+import { PreviewZipTopBar } from './components/PreviewZipTopBar';
 import { QuickEntryModal } from './components/QuickEntryModal';
 import { RecurringView } from './components/RecurringView';
 import { ReportsView } from './components/ReportsView';
@@ -36,7 +37,6 @@ import { SavingsGoalsView } from './components/SavingsGoalsView';
 import { SpreadsheetSetupView } from './components/SpreadsheetSetupView';
 import { SyncCenterView } from './components/SyncCenterView';
 import { TransactionsView } from './components/TransactionsView';
-import { UpdatePopupModal, UpdatePopupState } from './components/UpdatePopupModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { WalletsView } from './components/WalletsView';
 import {
@@ -51,7 +51,6 @@ import {
   downloadAndInstallApk,
   formatCleanReleaseNotes,
   isNewerVersion,
-  isPreviewWebEnvironment,
 } from './services/githubUpdater';
 import { ParsedQuickCommand } from './services/quickCommandParser';
 import { pullFinanceSnapshot, pushFinanceSnapshot } from './services/syncService';
@@ -137,36 +136,6 @@ const MENU_TITLES: Record<MenuId, string> = {
 };
 
 export function App() {
-  const [initialPostUpdatePopup] = useState<UpdatePopupState>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<FinanceState>;
-        const prevInstalled =
-          parsed?.updateConfig?.lastInstalledVersion ||
-          parsed?.updateConfig?.currentVersion ||
-          APP_VERSION;
-        if (prevInstalled && prevInstalled !== APP_VERSION) {
-          const matchedNotes =
-            parsed?.updateConfig?.latestRelease?.version === APP_VERSION
-              ? formatCleanReleaseNotes(parsed.updateConfig.latestRelease.body)
-              : `Aplikasi berhasil diperbarui ke versi v${APP_VERSION} tanpa menghapus data lokal.`;
-          return {
-            mode: 'updated',
-            fromVersion: prevInstalled,
-            toVersion: APP_VERSION,
-            releaseTitle:
-              parsed?.updateConfig?.latestRelease?.name || `FinansialQuu v${APP_VERSION}`,
-            notes: matchedNotes,
-          };
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return null;
-  });
-
   const [state, setState] = useState<FinanceState>(() => {
     try {
       const hasDoneCleanReset = Boolean(localStorage.getItem(CLEAN_RESET_KEY));
@@ -275,15 +244,82 @@ export function App() {
     return CLEAN_INITIAL_STATE;
   });
 
-  const [activeMenu, setActiveMenu] = useState<MenuId>('dashboard');
+  const [activeMenu, setActiveMenuRaw] = useState<MenuId>('dashboard');
+  const activeMenuRef = useRef<MenuId>('dashboard');
   const lastRootMenuRef = useRef<MenuId>('more');
   const swipeRef = useRef<{ x: number; y: number; time: number; ignored: boolean } | null>(null);
 
   useEffect(() => {
+    activeMenuRef.current = activeMenu;
     if (!SUB_MENUS.includes(activeMenu)) {
       lastRootMenuRef.current = activeMenu;
     }
   }, [activeMenu]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.history.state?.fqMenu) {
+      window.history.replaceState({ fqMenu: 'dashboard' }, '');
+    }
+    const handlePopState = (event: PopStateEvent) => {
+      const stateMenu = event.state?.fqMenu as MenuId | undefined;
+      if (stateMenu) {
+        activeMenuRef.current = stateMenu;
+        setActiveMenuRaw(stateMenu);
+        return;
+      }
+      if (activeMenuRef.current !== 'dashboard') {
+        const fallback: MenuId = SUB_MENUS.includes(activeMenuRef.current)
+          ? lastRootMenuRef.current || 'more'
+          : 'dashboard';
+        window.history.replaceState({ fqMenu: fallback }, '');
+        activeMenuRef.current = fallback;
+        setActiveMenuRaw(fallback);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateTo = useCallback((nextMenu: MenuId) => {
+    const curr = activeMenuRef.current;
+    if (curr === nextMenu) return;
+
+    if (typeof window !== 'undefined') {
+      const currIsSub = SUB_MENUS.includes(curr);
+      const nextIsSub = SUB_MENUS.includes(nextMenu);
+
+      if (nextMenu === 'dashboard') {
+        window.history.replaceState({ fqMenu: 'dashboard' }, '');
+      } else if (nextIsSub) {
+        if (curr === 'dashboard') {
+          window.history.pushState({ fqMenu: lastRootMenuRef.current || 'more' }, '');
+        }
+        if (!currIsSub) {
+          window.history.pushState({ fqMenu: nextMenu }, '');
+        } else {
+          window.history.pushState({ fqMenu: nextMenu }, '');
+        }
+      } else if (curr === 'dashboard') {
+        window.history.pushState({ fqMenu: nextMenu }, '');
+      } else {
+        window.history.replaceState({ fqMenu: nextMenu }, '');
+      }
+    }
+
+    activeMenuRef.current = nextMenu;
+    setActiveMenuRaw(nextMenu);
+  }, []);
+
+  const goBackFromSubMenu = useCallback(() => {
+    const curr = activeMenuRef.current;
+    if (!SUB_MENUS.includes(curr)) return;
+    if (typeof window !== 'undefined' && window.history.state?.fqMenu === curr) {
+      window.history.back();
+    } else {
+      navigateTo(lastRootMenuRef.current || 'more');
+    }
+  }, [navigateTo]);
 
   const [quickModal, setQuickModal] = useState<{ open: boolean; editing: Transaction | null }>({
     open: false,
@@ -294,11 +330,6 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [bannerInstalling, setBannerInstalling] = useState(false);
-  const [updatePopup, setUpdatePopup] = useState<UpdatePopupState>(initialPostUpdatePopup);
-  const [popupDownloading, setPopupDownloading] = useState(false);
-  const [popupProgress, setPopupProgress] = useState(0);
-  const [popupStatus, setPopupStatus] = useState<string | null>(null);
-  const [popupError, setPopupError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Persist to localStorage
@@ -402,21 +433,6 @@ export function App() {
           };
         });
 
-        if (newer) {
-          setPopupStatus(null);
-          setPopupError(null);
-          setPopupProgress(0);
-          setUpdatePopup((curr) =>
-            curr?.mode === 'updated'
-              ? curr
-              : {
-                  mode: 'available',
-                  currentVersion: state.updateConfig.currentVersion,
-                  release,
-                }
-          );
-        }
-
         return {
           ok: true,
           isNewer: newer,
@@ -486,7 +502,7 @@ export function App() {
     async (overrideState?: FinanceState) => {
       const targetState = overrideState || state;
       if (!targetState.syncConfig.webAppUrl.trim()) {
-        setActiveMenu('spreadsheet_setup');
+        navigateTo('spreadsheet_setup');
         showToast('Atur URL Google Apps Script terlebih dahulu.');
         return;
       }
@@ -540,7 +556,7 @@ export function App() {
 
   const handlePullSync = useCallback(async () => {
     if (!state.syncConfig.webAppUrl.trim()) {
-      setActiveMenu('spreadsheet_setup');
+      navigateTo('spreadsheet_setup');
       return;
     }
     setIsSyncing(true);
@@ -1095,31 +1111,38 @@ export function App() {
 
   if (!state.preferences.isLoggedIn) {
     return (
-      <AuthGateScreen
-        onAuthenticated={(userName, userEmail) => {
-          setState((prev) => {
-            const merged = mergeDefaultWalletsAndCategories(prev.wallets, prev.categories);
-            try {
-              localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
-            } catch {
-              // ignore
-            }
-            return {
-              ...prev,
-              wallets: merged.wallets,
-              categories: merged.categories,
-              preferences: {
-                ...prev.preferences,
-                userName,
-                userEmail,
-                isLoggedIn: true,
-              },
-            };
-          });
-          setIsUnlocked(true);
-          showToast(`Selamat datang, ${userName}!`);
-        }}
-      />
+      <div className="min-h-screen flex flex-col bg-[#ECEEF1] dark:bg-[#111318]">
+        {import.meta.env.VITE_BUILD_TARGET !== 'apk' && (
+          <PreviewZipTopBar onNotify={showToast} />
+        )}
+        <div className="flex-1 flex flex-col">
+          <AuthGateScreen
+            onAuthenticated={(userName, userEmail) => {
+              setState((prev) => {
+                const merged = mergeDefaultWalletsAndCategories(prev.wallets, prev.categories);
+                try {
+                  localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
+                } catch {
+                  // ignore
+                }
+                return {
+                  ...prev,
+                  wallets: merged.wallets,
+                  categories: merged.categories,
+                  preferences: {
+                    ...prev.preferences,
+                    userName,
+                    userEmail,
+                    isLoggedIn: true,
+                  },
+                };
+              });
+              setIsUnlocked(true);
+              showToast(`Selamat datang, ${userName}!`);
+            }}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -1188,8 +1211,12 @@ export function App() {
   );
 
   return (
-    <div className="min-h-dvh flex flex-col lg:flex-row bg-[#ECEEF1] dark:bg-[#111215] text-zinc-900 dark:text-zinc-100">
-      {/* Desktop Frosted Finder Sidebar */}
+    <div className="min-h-dvh flex flex-col bg-[#ECEEF1] dark:bg-[#111215] text-zinc-900 dark:text-zinc-100">
+      {import.meta.env.VITE_BUILD_TARGET !== 'apk' && (
+        <PreviewZipTopBar onNotify={showToast} />
+      )}
+      <div className="flex-1 flex flex-col lg:flex-row min-w-0">
+        {/* Desktop Frosted Finder Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-zinc-100/80 dark:bg-zinc-900/80 backdrop-blur-md border-r border-zinc-200/80 dark:border-zinc-800 sticky top-0 h-dvh select-none">
         <div className="px-3.5 pt-3 pb-1 flex items-center justify-between">
           <FinderTrafficLights />
@@ -1217,7 +1244,7 @@ export function App() {
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setActiveMenu(id)}
+                    onClick={() => navigateTo(id)}
                     className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
                       active
                         ? 'bg-blue-600 text-white font-semibold'
@@ -1259,12 +1286,18 @@ export function App() {
         className="flex-1 flex flex-col min-w-0"
         onTouchStart={(e) => {
           if (e.touches.length !== 1) return;
+          const touchX = e.touches[0].clientX;
           const target = e.target as HTMLElement | null;
-          const ignored = Boolean(
-            target?.closest('input, textarea, select, [data-no-swipe="true"], .overflow-x-auto')
-          );
+          const isEdgeSwipe =
+            typeof window !== 'undefined' &&
+            (touchX < 28 || touchX > window.innerWidth - 28);
+          const ignored =
+            isEdgeSwipe ||
+            Boolean(
+              target?.closest('input, textarea, select, [data-no-swipe="true"], .overflow-x-auto')
+            );
           swipeRef.current = {
-            x: e.touches[0].clientX,
+            x: touchX,
             y: e.touches[0].clientY,
             time: Date.now(),
             ignored,
@@ -1282,7 +1315,7 @@ export function App() {
           swipeRef.current = null;
 
           if (dx > 65 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 700) {
-            setActiveMenu(lastRootMenuRef.current || 'more');
+            goBackFromSubMenu();
           }
         }}
       >
@@ -1405,7 +1438,7 @@ export function App() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setActiveMenu('app_update')}
+                  onClick={() => navigateTo('app_update')}
                   className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
                 >
                   Log &amp; Detail
@@ -1442,7 +1475,7 @@ export function App() {
                   },
                 }))
               }
-              onNavigate={setActiveMenu}
+              onNavigate={navigateTo}
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onQuickCommandSave={handleQuickCommandSave}
               onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
@@ -1503,22 +1536,7 @@ export function App() {
               pendingSyncCount={state.syncQueue.length}
               currentVersion={state.updateConfig.currentVersion}
               hasUpdateAvailable={hasUpdateAvailable}
-              onNavigate={setActiveMenu}
-              onDownloadZip={
-                isPreviewWebEnvironment()
-                  ? async () => {
-                      try {
-                        const { downloadTermuxGitHubBundle } = await import(
-                          './services/apkPackageExporter'
-                        );
-                        await downloadTermuxGitHubBundle();
-                        showToast('File ZIP proyek berhasil diunduh!');
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
-                      }
-                    }
-                  : undefined
-              }
+              onNavigate={navigateTo}
             />
           )}
 
@@ -1687,7 +1705,7 @@ export function App() {
               isSyncing={isSyncing}
               onPushNow={() => handlePushSync()}
               onPullNow={handlePullSync}
-              onNavigate={setActiveMenu}
+              onNavigate={navigateTo}
             />
           )}
 
@@ -1744,7 +1762,7 @@ export function App() {
       >
         <button
           type="button"
-          onClick={() => setActiveMenu('dashboard')}
+          onClick={() => navigateTo('dashboard')}
           className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
             activeMenu === 'dashboard'
               ? 'text-blue-600 dark:text-blue-400'
@@ -1757,7 +1775,7 @@ export function App() {
 
         <button
           type="button"
-          onClick={() => setActiveMenu('transactions')}
+          onClick={() => navigateTo('transactions')}
           className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
             activeMenu === 'transactions'
               ? 'text-blue-600 dark:text-blue-400'
@@ -1782,7 +1800,7 @@ export function App() {
 
         <button
           type="button"
-          onClick={() => setActiveMenu('reports')}
+          onClick={() => navigateTo('reports')}
           className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
             activeMenu === 'reports'
               ? 'text-blue-600 dark:text-blue-400'
@@ -1795,7 +1813,7 @@ export function App() {
 
         <button
           type="button"
-          onClick={() => setActiveMenu('more')}
+          onClick={() => navigateTo('more')}
           className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
             activeMenu === 'more' || isSubMenu
               ? 'text-blue-600 dark:text-blue-400'
@@ -1813,8 +1831,8 @@ export function App() {
         editing={quickModal.editing}
         categories={state.categories}
         wallets={state.wallets}
-        onOpenWallets={() => setActiveMenu('wallets')}
-        onOpenCategories={() => setActiveMenu('categories')}
+        onOpenWallets={() => navigateTo('wallets')}
+        onOpenCategories={() => navigateTo('categories')}
         onClose={() => setQuickModal({ open: false, editing: null })}
         onSave={handleSaveTransaction}
       />
@@ -1850,58 +1868,6 @@ export function App() {
         }}
       />
 
-      {/* Before-Update & After-Update Popup Modal */}
-      <UpdatePopupModal
-        popup={updatePopup}
-        downloading={popupDownloading}
-        progress={popupProgress}
-        statusText={popupStatus}
-        errorText={popupError}
-        onInstallNow={async () => {
-          if (updatePopup?.mode !== 'available') return;
-          const rel = updatePopup.release;
-          const apkUrl = rel.apkUrl;
-          if (!apkUrl) return;
-          setPopupDownloading(true);
-          setPopupProgress(5);
-          setPopupStatus(null);
-          setPopupError(null);
-          try {
-            const res = await downloadAndInstallApk({
-              apkUrl,
-              version: rel.version,
-              onProgress: (pct) => setPopupProgress(pct),
-            });
-            addUpdateLog({
-              fromVersion: state.updateConfig.currentVersion,
-              toVersion: rel.version,
-              releaseTitle: rel.name,
-              notes: res.message,
-              kind: 'download',
-            });
-            if (res.needsPermission) {
-              setPopupError(res.message);
-            } else {
-              setPopupStatus(res.message);
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Gagal mengunduh/memasang APK.';
-            setPopupError(msg);
-            addUpdateLog({
-              fromVersion: state.updateConfig.currentVersion,
-              toVersion: rel.version,
-              releaseTitle: rel.name,
-              notes: msg,
-              kind: 'error',
-            });
-          } finally {
-            setPopupDownloading(false);
-          }
-        }}
-        onOpenUpdatePage={() => setActiveMenu('app_update')}
-        onClose={() => setUpdatePopup(null)}
-      />
-
       {/* Toast Notification */}
       {toast && (
         <div
@@ -1912,6 +1878,7 @@ export function App() {
           <span>{toast}</span>
         </div>
       )}
+      </div>
     </div>
   );
 }

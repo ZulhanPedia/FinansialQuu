@@ -168,35 +168,37 @@ public class ApkInstallerPlugin extends Plugin {
 `;
 fs.writeFileSync(pluginPath, pluginJava, 'utf8');
 
-// 4. Register ApkInstallerPlugin in MainActivity.java
-if (fs.existsSync(mainActivityPath)) {
-  let act = fs.readFileSync(mainActivityPath, 'utf8');
-  if (!act.includes('ApkInstallerPlugin')) {
-    if (!act.includes('android.os.Bundle')) {
-      act = act.replace(
-        'import com.getcapacitor.BridgeActivity;',
-        'import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;'
-      );
-    }
-    act = act.replace(
-      /public class MainActivity extends BridgeActivity\s*\{\s*\}/,
-      `public class MainActivity extends BridgeActivity {
+// 4. Register ApkInstallerPlugin & Android back-gesture history handling in MainActivity.java
+const mainActivityJava = `package com.zulhanpedia.finansialquu;
+
+import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ApkInstallerPlugin.class);
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null
+                        && getBridge().getWebView() != null
+                        && getBridge().getWebView().canGoBack()) {
+                    getBridge().getWebView().goBack();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
     }
-}`
-    );
-    if (!act.includes('registerPlugin(ApkInstallerPlugin.class)')) {
-      act = act.replace(
-        'super.onCreate(savedInstanceState);',
-        'registerPlugin(ApkInstallerPlugin.class);\n        super.onCreate(savedInstanceState);'
-      );
-    }
-    fs.writeFileSync(mainActivityPath, act, 'utf8');
-  }
 }
+`;
+fs.mkdirSync(mainJavaDir, { recursive: true });
+fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
 
 // 5. Enforce Android 10+ (minSdkVersion 29), targetSdk 35, versionCode/versionName, and release signing
 if (fs.existsSync(variablesGradlePath)) {

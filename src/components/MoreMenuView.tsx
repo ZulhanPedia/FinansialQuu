@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   CalendarClock,
   ChevronRight,
-  Download,
   FileSpreadsheet,
   GitBranch,
   HandCoins,
@@ -13,7 +12,6 @@ import {
   Target,
   Wallet,
 } from 'lucide-react';
-import { isPreviewWebEnvironment } from '../services/githubUpdater';
 import { MenuId } from '../types/finance';
 
 interface MoreMenuViewProps {
@@ -21,7 +19,6 @@ interface MoreMenuViewProps {
   currentVersion: string;
   hasUpdateAvailable: boolean;
   onNavigate: (menu: MenuId) => void;
-  onDownloadZip?: () => Promise<void> | void;
 }
 
 export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
@@ -29,9 +26,7 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
   currentVersion,
   hasUpdateAvailable,
   onNavigate,
-  onDownloadZip,
 }) => {
-  const [downloadingZip, setDownloadingZip] = useState(false);
 
   const sections: {
     title: string;
@@ -117,8 +112,6 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
     },
   ];
 
-  const showZipCard = isPreviewWebEnvironment() && Boolean(onDownloadZip);
-
   return (
     <div className="space-y-5">
       <div>
@@ -127,35 +120,6 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
           Pilih fitur untuk mencatat keuangan, menyimpan cadangan, atau memperbarui aplikasi
         </p>
       </div>
-
-      {showZipCard && onDownloadZip && (
-        <div className="rounded-2xl bg-blue-50/90 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-              File ZIP Proyek (Push ke GitHub)
-            </p>
-            <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
-              Unduh seluruh kode aplikasi siap push ke GitHub ZulhanPedia/FinansialQuu untuk build APK Android 10+.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={downloadingZip}
-            onClick={async () => {
-              setDownloadingZip(true);
-              try {
-                await onDownloadZip();
-              } finally {
-                setDownloadingZip(false);
-              }
-            }}
-            className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            {downloadingZip ? 'Menyiapkan ZIP...' : 'Unduh File ZIP'}
-          </button>
-        </div>
-      )}
 
       {sections.map((section) => (
         <section key={section.title} className="space-y-2">

@@ -134,7 +134,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
   };
 
   return (
-    <div className="min-h-screen bg-[#ECEEF1] dark:bg-[#111318] text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
+    <div className="min-h-full flex-1 bg-[#ECEEF1] dark:bg-[#111318] text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#181B22] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden">
         {/* Top-left macOS Finder window bar */}
         <div className="h-11 px-4 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07] bg-slate-50/80 dark:bg-white/[0.02]">

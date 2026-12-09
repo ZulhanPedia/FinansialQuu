@@ -1,0 +1,749 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  Eye,
+  EyeOff,
+  Plus,
+  RefreshCw,
+  Target,
+  Zap,
+} from 'lucide-react';
+import { ParsedQuickCommand, parseQuickCommand } from '../services/quickCommandParser';
+import {
+  BudgetItem,
+  Category,
+  MenuId,
+  SavingsGoal,
+  Transaction,
+  Wallet,
+} from '../types/finance';
+import { computeWalletBalance, formatIDR, formatShortDate, getCycleRange } from '../utils/format';
+import { CategoryIcon } from './CategoryIcon';
+import { DonutChart, DonutSlice } from './Charts';
+
+interface DashboardViewProps {
+  wallets: Wallet[];
+  categories: Category[];
+  transactions: Transaction[];
+  goals: SavingsGoal[];
+  budgets: BudgetItem[];
+  paydayStartDay: number;
+  pendingCount: number;
+  isSyncing: boolean;
+  hideBalances: boolean;
+  onToggleHideBalances: () => void;
+  onNavigate: (menu: MenuId) => void;
+  onQuickAdd: () => void;
+  onQuickCommandSave: (parsed: ParsedQuickCommand, overrideWalletId?: string) => void;
+  onEditTransaction: (tx: Transaction) => void;
+  onQuickSync: () => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  wallets,
+  categories,
+  transactions,
+  goals,
+  budgets,
+  paydayStartDay,
+  pendingCount,
+  isSyncing,
+  hideBalances,
+  onToggleHideBalances,
+  onNavigate,
+  onQuickAdd,
+  onQuickCommandSave,
+  onEditTransaction,
+  onQuickSync,
+}) => {
+  const [heroChartMode, setHeroChartMode] = useState<'expense' | 'income'>('expense');
+  const [quickInput, setQuickInput] = useState('');
+  const [forcedType, setForcedType] = useState<'expense' | 'income' | undefined>(undefined);
+  const [selectedWalletId, setSelectedWalletId] = useState<string>('');
+  const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+
+  const parsedCommand = useMemo(
+    () => parseQuickCommand(quickInput, wallets, categories, forcedType),
+    [quickInput, wallets, categories, forcedType]
+  );
+
+  // Keep selected wallet synced with parser's smart match unless user manually picked one
+  useEffect(() => {
+    if (parsedCommand.matchedWalletId) {
+      setSelectedWalletId(parsedCommand.matchedWalletId);
+    } else if (parsedCommand.suggestedWallet) {
+      setSelectedWalletId('');
+    } else if (wallets[0]?.id) {
+      setSelectedWalletId(wallets[0].id);
+    } else {
+      setSelectedWalletId('');
+    }
+  }, [parsedCommand.matchedWalletId, parsedCommand.suggestedWallet, wallets]);
+
+  const handleQuickSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!parsedCommand.valid) return;
+    onQuickCommandSave(parsedCommand, selectedWalletId || parsedCommand.matchedWalletId);
+    setQuickFeedback(
+      parsedCommand.kind === 'initial_balance'
+        ? `${parsedCommand.title} diatur ke ${formatIDR(parsedCommand.amount)}.`
+        : `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) tercatat.`
+    );
+    setQuickInput('');
+    setForcedType(undefined);
+    setTimeout(() => setQuickFeedback(null), 2600);
+  };
+
+  const cycle = useMemo(() => getCycleRange(new Date(), paydayStartDay), [paydayStartDay]);
+
+  const spendableBalance = useMemo(() => {
+    return wallets
+      .filter((w) => !w.excludeFromSpendable)
+      .reduce((sum, w) => sum + computeWalletBalance(w, transactions), 0);
+  }, [wallets, transactions]);
+
+  const totalSavingsBalance = useMemo(() => {
+    return wallets
+      .filter((w) => w.excludeFromSpendable || w.type === 'savings' || w.type === 'investment')
+      .reduce((sum, w) => sum + computeWalletBalance(w, transactions), 0);
+  }, [wallets, transactions]);
+
+  const cycleTransactions = useMemo(
+    () => transactions.filter((t) => t.date >= cycle.start && t.date <= cycle.end),
+    [transactions, cycle]
+  );
+
+  const cycleIncome = useMemo(
+    () => cycleTransactions.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
+    [cycleTransactions]
+  );
+
+  const cycleExpense = useMemo(
+    () => cycleTransactions.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
+    [cycleTransactions]
+  );
+
+  const incomeCount = useMemo(
+    () => cycleTransactions.filter((t) => t.type === 'income').length,
+    [cycleTransactions]
+  );
+
+  const expenseCount = useMemo(
+    () => cycleTransactions.filter((t) => t.type === 'expense').length,
+    [cycleTransactions]
+  );
+
+  const donutSlices: DonutSlice[] = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const tx of cycleTransactions) {
+      if (tx.type !== heroChartMode) continue;
+      map.set(tx.categoryId, (map.get(tx.categoryId) || 0) + tx.amount);
+    }
+    const result: DonutSlice[] = [];
+    map.forEach((value, catId) => {
+      const cat = categories.find((c) => c.id === catId);
+      result.push({
+        id: catId,
+        label: cat ? cat.name : 'Lainnya',
+        value,
+        color: cat ? cat.color : '#64748B',
+      });
+    });
+    return result.sort((a, b) => b.value - a.value);
+  }, [cycleTransactions, heroChartMode, categories]);
+
+  const budgetAlerts = useMemo(() => {
+    return budgets
+      .map((b) => {
+        const spent = cycleTransactions
+          .filter((t) => t.type === 'expense' && t.categoryId === b.categoryId)
+          .reduce((s, t) => s + t.amount, 0);
+        const cat = categories.find((c) => c.id === b.categoryId);
+        const ratio = b.limitAmount > 0 ? spent / b.limitAmount : 0;
+        return { ...b, spent, category: cat, ratio };
+      })
+      .sort((a, b) => b.ratio - a.ratio)
+      .slice(0, 3);
+  }, [budgets, cycleTransactions, categories]);
+
+  const recentTransactions = useMemo(() => {
+    return [...transactions]
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
+      .slice(0, 5);
+  }, [transactions]);
+
+  const topGoal = goals[0];
+  const topGoalPct = topGoal
+    ? Math.min(100, Math.round((topGoal.currentAmount / Math.max(1, topGoal.targetAmount)) * 100))
+    : 0;
+
+  const matchedCatObj = categories.find((c) => c.id === parsedCommand.matchedCategoryId);
+
+  return (
+    <div className="space-y-5">
+      {/* Catat Cepat Perintah Teks (Hanya di Beranda, 100% Lokal Tanpa AI/API Key) */}
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-lg bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <Zap className="w-4 h-4" />
+            </span>
+            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
+              Catat Cepat
+            </h2>
+          </div>
+        </div>
+
+        <form onSubmit={handleQuickSubmit} className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={quickInput}
+            onChange={(e) => {
+              setQuickInput(e.target.value);
+              if (!e.target.value.trim()) setForcedType(undefined);
+            }}
+            placeholder="Ketik: minum kopi 5000 pakai gopay / saldo awal gopay 500rb..."
+            aria-label="Kolom Catat Cepat"
+            className="flex-1 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white dark:focus:bg-zinc-900"
+          />
+          <button
+            type="submit"
+            disabled={!parsedCommand.valid}
+            className="h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:hover:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Check className="w-4 h-4" />
+            Catat
+          </button>
+        </form>
+
+        {/* Live Parser Preview */}
+        {quickInput.trim().length > 0 && (
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-700/70 p-3 space-y-2.5">
+            {parsedCommand.amount > 0 ? (
+              parsedCommand.kind === 'initial_balance' ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                        Atur Saldo Awal
+                      </span>
+                      <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        {parsedCommand.title}
+                      </span>
+                    </div>
+                    <span className="text-sm font-extrabold tabular-nums text-blue-600 dark:text-blue-400">
+                      {formatIDR(parsedCommand.amount)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                    Dompet:{' '}
+                    <strong className="text-zinc-800 dark:text-zinc-200">
+                      {parsedCommand.matchedWalletId
+                        ? wallets.find((w) => w.id === parsedCommand.matchedWalletId)?.name
+                        : `${parsedCommand.suggestedWallet?.name || parsedCommand.paymentMethod} (otomatis dibuat)`}
+                    </strong>{' '}
+                    · Nanti setiap belanja pakai dompet ini otomatis memotong saldo.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForcedType(parsedCommand.type === 'expense' ? 'income' : 'expense')
+                        }
+                        title="Ketuk untuk ubah Pemasukan / Pengeluaran"
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                          parsedCommand.type === 'income'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {parsedCommand.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ⇄
+                      </button>
+
+                      <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        {parsedCommand.title || 'Tanpa Judul'}
+                      </span>
+
+                      {parsedCommand.paymentMethod && (
+                        <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-semibold">
+                          Metode: {parsedCommand.paymentMethod}
+                        </span>
+                      )}
+                    </div>
+
+                    <span
+                      className={`text-sm font-extrabold tabular-nums ${
+                        parsedCommand.type === 'income'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {parsedCommand.type === 'income' ? '+' : '-'}
+                      {formatIDR(parsedCommand.amount)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span>
+                        Kategori:{' '}
+                        <strong className="text-zinc-800 dark:text-zinc-200">
+                          {matchedCatObj?.name || `${parsedCommand.suggestedCategory.name} (otomatis)`}
+                        </strong>
+                      </span>
+                      {parsedCommand.note && (
+                        <span>
+                          Catatan:{' '}
+                          <strong className="text-zinc-800 dark:text-zinc-200">
+                            {parsedCommand.note}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-500">Dompet:</span>
+                      {wallets.length > 0 || parsedCommand.suggestedWallet ? (
+                        <select
+                          value={selectedWalletId}
+                          onChange={(e) => setSelectedWalletId(e.target.value)}
+                          aria-label="Pilih dompet untuk Catat Cepat"
+                          className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                        >
+                          {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
+                            <option value="">
+                              {parsedCommand.suggestedWallet.name} (otomatis dibuat)
+                            </option>
+                          )}
+                          {wallets.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                          Tunai (otomatis dibuat)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )
+            ) : (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Ketik jumlah uang (contoh <code className="font-mono">5000</code>,{' '}
+                <code className="font-mono">10rb</code>, atau <code className="font-mono">1.5jt</code>) agar langsung terbaca otomatis.
+              </p>
+            )}
+          </div>
+        )}
+
+        {quickFeedback && !quickInput.trim() && (
+          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            ✓ {quickFeedback}
+          </p>
+        )}
+      </section>
+
+      {/* Main Grid: Hero Card + Summary Column */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Hero Card (7 cols on lg) */}
+        <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <span>Total Uang Anda</span>
+                <span aria-hidden="true">·</span>
+                <span>{cycle.label}</span>
+              </div>
+              <div className="mt-1 flex items-center gap-2.5">
+                <p className="text-2xl sm:text-3xl font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                  {hideBalances ? 'Rp ••••••••' : formatIDR(spendableBalance)}
+                </p>
+                <button
+                  type="button"
+                  onClick={onToggleHideBalances}
+                  aria-label={hideBalances ? 'Tampilkan nominal' : 'Sembunyikan nominal'}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+              <button
+                type="button"
+                onClick={() => setHeroChartMode('expense')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  heroChartMode === 'expense'
+                    ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                Pengeluaran
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeroChartMode('income')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  heroChartMode === 'income'
+                    ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                Pemasukan
+              </button>
+            </div>
+          </div>
+
+          <DonutChart
+            slices={donutSlices}
+            centerLabel={heroChartMode === 'expense' ? 'Total Keluar' : 'Total Masuk'}
+            centerValue={formatIDR(heroChartMode === 'expense' ? cycleExpense : cycleIncome, true)}
+            hideBalances={hideBalances}
+          />
+        </section>
+
+        {/* Right Side KPI Cards (5 cols on lg) */}
+        <div className="lg:col-span-5 flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions')}
+              className="text-left rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 hover:border-blue-300 dark:hover:border-blue-800 transition-colors"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Pemasukan
+                </span>
+                <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
+                  <ArrowUpRight className="w-4 h-4" />
+                </span>
+              </div>
+              <p className="mt-2 text-base sm:text-lg font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums truncate">
+                {hideBalances ? 'Rp •••••' : formatIDR(cycleIncome)}
+              </p>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {incomeCount} catatan periode ini
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions')}
+              className="text-left rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 hover:border-red-300 dark:hover:border-red-900 transition-colors"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Pengeluaran
+                </span>
+                <span className="w-7 h-7 rounded-lg bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center">
+                  <ArrowDownRight className="w-4 h-4" />
+                </span>
+              </div>
+              <p className="mt-2 text-base sm:text-lg font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums truncate">
+                {hideBalances ? 'Rp •••••' : formatIDR(cycleExpense)}
+              </p>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {expenseCount} catatan periode ini
+              </p>
+            </button>
+          </div>
+
+          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 flex-1 flex flex-col justify-between gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                  <Target className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Tabungan
+                  </p>
+                  <p className="text-base font-bold text-zinc-900 dark:text-zinc-100 tabular-nums truncate">
+                    {hideBalances ? 'Rp •••••••' : formatIDR(totalSavingsBalance)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('savings')}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-0.5 whitespace-nowrap shrink-0 hover:underline"
+              >
+                Target <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {topGoal ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300 truncate">
+                    {topGoal.name}
+                  </span>
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+                    {topGoalPct}%
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-blue-600"
+                    style={{ width: `${topGoalPct}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Belum ada target tabungan. Buka menu Target untuk mulai mencatat tujuan menabung Anda.
+              </p>
+            )}
+
+            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 min-w-0">
+                {pendingCount > 0 ? (
+                  <CloudOff className="w-4 h-4 text-amber-600 shrink-0" />
+                ) : (
+                  <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                )}
+                <span className="truncate">
+                  {pendingCount > 0
+                    ? `${pendingCount} catatan belum dikirim ke Google Sheets`
+                    : 'Semua catatan aman tersimpan di HP'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onQuickSync}
+                disabled={isSyncing}
+                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                {isSyncing ? 'Mengirim' : 'Kirim Data'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Grid: Recent Transactions + Budget Monitoring */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+              Catatan Terbaru
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions')}
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-0.5 hover:underline whitespace-nowrap shrink-0"
+            >
+              Lihat Semua <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {recentTransactions.length === 0 ? (
+            <div className="py-8 text-center space-y-3">
+              <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                Belum ada catatan keuangan
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Gunakan kolom Catat Cepat di atas atau tombol di bawah untuk mulai mencatat.
+              </p>
+              <button
+                type="button"
+                onClick={onQuickAdd}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                Catat Transaksi Pertama
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {recentTransactions.map((tx) => {
+                const cat = categories.find((c) => c.id === tx.categoryId);
+                const wallet = wallets.find((w) => w.id === tx.walletId);
+                const toWallet = tx.toWalletId
+                  ? wallets.find((w) => w.id === tx.toWalletId)
+                  : undefined;
+
+                const title =
+                  tx.type === 'transfer'
+                    ? `Pindah Saldo ke ${toWallet?.name || 'Tabungan'}`
+                    : tx.title || cat?.name || 'Catatan';
+
+                return (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => onEditTransaction(tx)}
+                    className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/40 rounded-xl px-2 -mx-2 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor:
+                            tx.type === 'transfer'
+                              ? '#2563EB18'
+                              : `${cat?.color || '#64748B'}18`,
+                          color:
+                            tx.type === 'transfer' ? '#2563EB' : cat?.color || '#64748B',
+                        }}
+                      >
+                        <CategoryIcon
+                          name={tx.type === 'transfer' ? 'transfer' : cat?.icon || 'coins'}
+                          className="w-5 h-5"
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            {title}
+                          </p>
+                          {tx.paymentMethod && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold shrink-0">
+                              {tx.paymentMethod}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                          {tx.title && cat ? `${cat.name} · ` : ''}
+                          {wallet?.name || '-'} · {formatShortDate(tx.date)}
+                          {tx.note ? ` · ${tx.note}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <p
+                        className={`text-sm font-bold tabular-nums ${
+                          tx.type === 'income'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : tx.type === 'expense'
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      >
+                        {hideBalances
+                          ? '••••••'
+                          : `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}${formatIDR(tx.amount)}`}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                        {tx.syncStatus === 'synced' ? 'Sudah dikirim' : 'Belum dikirim'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Budget & Wallet Snapshots */}
+        <section className="lg:col-span-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+              Batas Pengeluaran
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('budgeting')}
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-0.5 hover:underline whitespace-nowrap shrink-0"
+            >
+              Atur Batas <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {budgetAlerts.length === 0 ? (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 py-3">
+              Belum ada batas belanja bulanan. Ketuk Atur Batas jika ingin membatasi pengeluaran kategori tertentu.
+            </p>
+          ) : (
+            <div className="space-y-3.5">
+              {budgetAlerts.map((b) => {
+                const pct = Math.min(100, Math.round(b.ratio * 100));
+                const isOver = b.ratio > 1;
+                const isWarn = b.ratio >= 0.75 && b.ratio <= 1;
+                return (
+                  <div key={b.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                        {b.category?.name || 'Kategori'}
+                      </span>
+                      <span className="text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                        {hideBalances ? '••••' : formatIDR(b.spent, true)} /{' '}
+                        {hideBalances ? '••••' : formatIDR(b.limitAmount, true)}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          isOver
+                            ? 'bg-red-600'
+                            : isWarn
+                              ? 'bg-amber-500'
+                              : 'bg-blue-600'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                Uang di Dompet
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('wallets')}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Kelola
+              </button>
+            </div>
+            {wallets.length === 0 ? (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 py-1">
+                Belum ada dompet tercatat. Tekan Kelola untuk menambahkan dompet, atau langsung pakai Catat Cepat di atas.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {wallets.map((w) => {
+                  const bal = computeWalletBalance(w, transactions);
+                  return (
+                    <div
+                      key={w.id}
+                      className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/60 dark:border-zinc-800"
+                    >
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        {w.name}
+                      </p>
+                      <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tabular-nums mt-0.5 truncate">
+                        {hideBalances ? 'Rp •••••' : formatIDR(bal)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

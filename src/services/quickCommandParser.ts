@@ -1,0 +1,636 @@
+import { Category, CategoryIconName, TransactionType, Wallet } from '../types/finance';
+
+export interface ParsedQuickCommand {
+  kind: 'transaction' | 'initial_balance';
+  valid: boolean;
+  type: 'expense' | 'income';
+  amount: number;
+  title: string;
+  note: string;
+  paymentMethod: string;
+  matchedWalletId: string;
+  suggestedWallet?: {
+    name: string;
+    type: Wallet['type'];
+    color: string;
+  };
+  matchedCategoryId: string;
+  suggestedCategory: {
+    name: string;
+    icon: CategoryIconName;
+    color: string;
+  };
+}
+
+interface PaymentRule {
+  pattern: RegExp;
+  label: string;
+  walletHints: string[];
+  walletType?: Wallet['type'];
+  color?: string;
+  specificBrand?: boolean;
+}
+
+const PAYMENT_RULES: PaymentRule[] = [
+  {
+    pattern: /\b(?:qris|qr\s*code|qr)\b/i,
+    label: 'QRIS',
+    walletHints: ['qris', 'qr', 'gopay', 'ovo', 'dana', 'shopeepay', 'seabank', 'jago'],
+    walletType: 'ewallet',
+  },
+  {
+    pattern: /\b(?:uang\s+cash|uang\s+tunai|cash|tunai)\b/i,
+    label: 'Tunai',
+    walletHints: ['tunai', 'cash', 'dompet'],
+    walletType: 'cash',
+  },
+  {
+    pattern: /\b(?:gopay|go-pay)\b/i,
+    label: 'GoPay',
+    walletHints: ['gopay'],
+    walletType: 'ewallet',
+    color: '#06B6D4',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:shopeepay|spay)\b/i,
+    label: 'ShopeePay',
+    walletHints: ['shopeepay', 'spay'],
+    walletType: 'ewallet',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bovo\b/i,
+    label: 'OVO',
+    walletHints: ['ovo'],
+    walletType: 'ewallet',
+    color: '#8B5CF6',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bdana\b/i,
+    label: 'DANA',
+    walletHints: ['dana'],
+    walletType: 'ewallet',
+    color: '#06B6D4',
+    specificBrand: true,
+  },
+  {
+    pattern: /\blinkaja\b/i,
+    label: 'LinkAja',
+    walletHints: ['linkaja'],
+    walletType: 'ewallet',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:kartu\s+kredit|kredit|cc)\b/i,
+    label: 'Kartu Kredit',
+    walletHints: ['kredit', 'kartu', 'bca', 'mandiri', 'bni', 'bri'],
+    walletType: 'bank',
+    color: '#64748B',
+  },
+  {
+    pattern: /\b(?:kartu\s+debit|debit|atm)\b/i,
+    label: 'Debit',
+    walletHints: ['debit', 'bank', 'bca', 'mandiri', 'bni', 'bri'],
+    walletType: 'bank',
+    color: '#2563EB',
+  },
+  {
+    pattern: /\bbca\b/i,
+    label: 'BCA',
+    walletHints: ['bca'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bmandiri\b/i,
+    label: 'Mandiri',
+    walletHints: ['mandiri', 'livin'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bbri\b/i,
+    label: 'BRI',
+    walletHints: ['bri', 'brimo'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bbni\b/i,
+    label: 'BNI',
+    walletHints: ['bni'],
+    walletType: 'bank',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bbsi\b/i,
+    label: 'BSI',
+    walletHints: ['bsi'],
+    walletType: 'bank',
+    color: '#16A34A',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bseabank\b/i,
+    label: 'SeaBank',
+    walletHints: ['seabank'],
+    walletType: 'bank',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bjago\b/i,
+    label: 'Bank Jago',
+    walletHints: ['jago'],
+    walletType: 'bank',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:transfer|tf|rekening|bank)\b/i,
+    label: 'Transfer',
+    walletHints: ['bank', 'bca', 'mandiri', 'bri', 'bni', 'seabank', 'jago'],
+    walletType: 'bank',
+    color: '#2563EB',
+  },
+];
+
+const INCOME_KEYWORDS_RE =
+  /\b(gaji|gajian|terima|diterima|dapat|dapet|dibayar|bonus|thr|pemasukan|masuk|jual|terjual|penjualan|refund|cashback|komisi|untung|laba|profit|kiriman|dikirim|uang\s+saku|dividen|bunga|hibah|hadiah|honor|fee|upah)\b/i;
+
+const EXPENSE_KEYWORDS_RE =
+  /\b(beli|bayar|makan|minum|ngopi|kopi|jajan|bensin|parkir|tol|ongkir|belanja|topup|top\s*up|tagihan|listrik|pulsa|kuota|nonton|obat|laundry|sewa|kos|cicil|cicilan|servis|cuci)\b/i;
+
+function capitalizeFirst(str: string): string {
+  const trimmed = str.trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function cleanSpaces(str: string): string {
+  return str.replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '').trim();
+}
+
+function parseAmountToken(rawNum: string, unit?: string): number {
+  let numStr = rawNum.trim();
+  const unitLower = (unit || '').toLowerCase();
+
+  if (unitLower) {
+    // Allow decimal separators like 1.5jt or 2,5rb
+    if (/^\d{1,3}([.,]\d{1,2})$/.test(numStr)) {
+      numStr = numStr.replace(',', '.');
+    } else {
+      numStr = numStr.replace(/[.,]/g, '');
+    }
+    const base = parseFloat(numStr);
+    if (!Number.isFinite(base) || base <= 0) return 0;
+    if (unitLower === 'k' || unitLower === 'rb' || unitLower === 'ribu') {
+      return Math.round(base * 1_000);
+    }
+    if (unitLower === 'jt' || unitLower === 'juta' || unitLower === 'm') {
+      return Math.round(base * 1_000_000);
+    }
+  }
+
+  // Plain numbers: handle 5.000, 10,000, 5000
+  const stripped = numStr.replace(/[.,]/g, '');
+  const parsed = parseInt(stripped, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return parsed;
+}
+
+function detectPaymentMethod(
+  input: string,
+  wallets: Wallet[]
+): {
+  paymentMethod: string;
+  matchedWalletId: string;
+  suggestedWallet?: { name: string; type: Wallet['type']; color: string };
+  cleanedText: string;
+} {
+  let working = ` ${input} `;
+  let detectedLabel = '';
+  let matchedRule: PaymentRule | null = null;
+
+  // 1. Prioritize explicit prepositions: "pakai/pake/via/lewat/dengan/menggunakan/metode <method>"
+  const explicitRegex =
+    /\b(?:bayar\s+)?(?:pakai|pake|via|lewat|menggunakan|dengan|metode)\s+([a-z0-9&-]+(?:\s+[a-z0-9&-]+)?)/gi;
+  let explicitMatch: RegExpExecArray | null;
+  while ((explicitMatch = explicitRegex.exec(working)) !== null) {
+    const candidatePhrase = explicitMatch[1];
+    for (const rule of PAYMENT_RULES) {
+      if (rule.pattern.test(candidatePhrase)) {
+        const innerMatch = candidatePhrase.match(rule.pattern);
+        const matchedWordsCount = innerMatch ? innerMatch[0].trim().split(/\s+/).length : 1;
+        const fullPrefix = explicitMatch[0];
+        const prepMatch = fullPrefix.match(
+          /^(?:bayar\s+)?(?:pakai|pake|via|lewat|menggunakan|dengan|metode)\s+/i
+        );
+        const prepLen = prepMatch ? prepMatch[0].length : 0;
+        const afterPrepTokens = fullPrefix.slice(prepLen).trim().split(/\s+/);
+        const consumedMethod = afterPrepTokens.slice(0, matchedWordsCount).join(' ');
+        const toRemove = `${prepMatch ? prepMatch[0] : ''}${consumedMethod}`;
+
+        detectedLabel = rule.label;
+        matchedRule = rule;
+        working = working.replace(toRemove, ' ');
+        break;
+      }
+    }
+    if (matchedRule) break;
+
+    // Also match custom wallet names directly after "pakai/via/..."
+    if (!matchedRule) {
+      const lowerCand = candidatePhrase.toLowerCase();
+      const matchedWallet = wallets.find((w) => {
+        const wLower = w.name.toLowerCase();
+        return (
+          lowerCand.startsWith(wLower) ||
+          wLower.split(/\s+/).some((part) => part.length >= 3 && lowerCand.startsWith(part))
+        );
+      });
+      if (matchedWallet) {
+        const prepMatch = explicitMatch[0].match(
+          /^(?:bayar\s+)?(?:pakai|pake|via|lewat|menggunakan|dengan|metode)\s+/i
+        );
+        const walletFirstWord = candidatePhrase.split(/\s+/)[0];
+        const toRemove = `${prepMatch ? prepMatch[0] : ''}${
+          lowerCand.startsWith(matchedWallet.name.toLowerCase())
+            ? matchedWallet.name
+            : walletFirstWord
+        }`;
+        detectedLabel = matchedWallet.name;
+        working = working.replace(new RegExp(toRemove.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ');
+        return {
+          paymentMethod: detectedLabel,
+          matchedWalletId: matchedWallet.id,
+          cleanedText: cleanSpaces(working),
+        };
+      }
+    }
+  }
+
+  // 2. Fallback: standalone clear payment keywords at end (like "qris", "cash", "tunai", "gopay", "ovo", "dana")
+  if (!matchedRule) {
+    for (const rule of PAYMENT_RULES) {
+      const isAmbiguousWord =
+        rule.label === 'DANA' && /\bdana\s+(darurat|pensiun|simpanan|tabungan|sekolah|usaha)\b/i.test(working);
+      const isTransferAction =
+        rule.label === 'Transfer' && /^\s*(?:transfer|tf)\b/i.test(working);
+      if (isAmbiguousWord || isTransferAction) continue;
+
+      const trailingOrClearRe = new RegExp(
+        `(?:\\b(?:pakai|pake|via|lewat|secara)\\s+)?(${rule.pattern.source})\\s*$`,
+        'i'
+      );
+      if (trailingOrClearRe.test(working.trim())) {
+        detectedLabel = rule.label;
+        matchedRule = rule;
+        working = working.replace(
+          new RegExp(`\\b(?:pakai|pake|via|lewat|secara)?\\s*${rule.pattern.source}\\b`, 'i'),
+          ' '
+        );
+        break;
+      }
+    }
+  }
+
+  // 3. Resolve matching wallet ID from existing wallets
+  let matchedWalletId = wallets[0]?.id || '';
+  let suggestedWallet: { name: string; type: Wallet['type']; color: string } | undefined;
+
+  if (matchedRule) {
+    const byName = wallets.find((w) => {
+      const wName = w.name.toLowerCase();
+      return matchedRule!.walletHints.some((hint) => wName.includes(hint));
+    });
+    if (byName) {
+      matchedWalletId = byName.id;
+    } else if (matchedRule.specificBrand) {
+      // Specific brand (e.g. GoPay, SeaBank, BRI) not yet registered -> auto-create instead of deducting QRIS/Tunai
+      matchedWalletId = '';
+      suggestedWallet = {
+        name: matchedRule.label,
+        type: matchedRule.walletType || 'ewallet',
+        color: matchedRule.color || '#2563EB',
+      };
+    } else if (matchedRule.walletType) {
+      const byType = wallets.find((w) => w.type === matchedRule!.walletType);
+      if (byType) {
+        matchedWalletId = byType.id;
+      }
+    }
+  }
+
+  return {
+    paymentMethod: detectedLabel,
+    matchedWalletId,
+    suggestedWallet,
+    cleanedText: cleanSpaces(working),
+  };
+}
+
+function suggestCategory(
+  fullText: string,
+  txType: 'expense' | 'income',
+  categories: Category[]
+): {
+  matchedCategoryId: string;
+  suggestedCategory: { name: string; icon: CategoryIconName; color: string };
+} {
+  const lower = fullText.toLowerCase();
+  const sameTypeCats = categories.filter((c) => c.type === txType);
+
+  if (txType === 'income') {
+    const incomeSpecs: { re: RegExp; hints: string[]; name: string; icon: CategoryIconName; color: string }[] = [
+      {
+        re: /\b(gaji|gajian|upah|honor)\b/i,
+        hints: ['gaji', 'salary', 'utama'],
+        name: 'Gaji',
+        icon: 'briefcase',
+        color: '#16A34A',
+      },
+      {
+        re: /\b(bonus|thr|komisi|hadiah|insentif)\b/i,
+        hints: ['bonus', 'hadiah', 'thr'],
+        name: 'Bonus & Hadiah',
+        icon: 'gift',
+        color: '#0EA5E9',
+      },
+      {
+        re: /\b(jual|terjual|penjualan|dagang|usaha|laba|untung|profit)\b/i,
+        hints: ['usaha', 'jualan', 'bisnis', 'dagang'],
+        name: 'Hasil Usaha',
+        icon: 'trending-up',
+        color: '#8B5CF6',
+      },
+    ];
+
+    for (const spec of incomeSpecs) {
+      if (spec.re.test(lower)) {
+        const found = sameTypeCats.find((c) =>
+          spec.hints.some((h) => c.name.toLowerCase().includes(h))
+        );
+        return {
+          matchedCategoryId: found?.id || sameTypeCats[0]?.id || '',
+          suggestedCategory: { name: spec.name, icon: spec.icon, color: spec.color },
+        };
+      }
+    }
+
+    return {
+      matchedCategoryId: sameTypeCats[0]?.id || '',
+      suggestedCategory: { name: 'Pemasukan Lainnya', icon: 'coins', color: '#16A34A' },
+    };
+  }
+
+  const expenseSpecs: { re: RegExp; hints: string[]; name: string; icon: CategoryIconName; color: string }[] = [
+    {
+      re: /\b(kopi|ngopi|coffee|teh|boba|minum|cafe|kafe|latte|matcha|eskrim|es\s+krim)\b/i,
+      hints: ['kopi', 'minum', 'kafe', 'makan', 'jajan'],
+      name: 'Makan & Minum',
+      icon: 'coffee',
+      color: '#D97706',
+    },
+    {
+      re: /\b(makan|sarapan|siang|malam|nasi|bakso|soto|mie|ayam|sate|warteg|resto|jajan|snack|roti)\b/i,
+      hints: ['makan', 'minum', 'kuliner', 'jajan'],
+      name: 'Makan & Minum',
+      icon: 'utensils',
+      color: '#EA580C',
+    },
+    {
+      re: /\b(bensin|pertalite|pertamax|solar|spbu|parkir|tol|gojek|grab|maxim|ojol|kereta|tiket|bus|angkot|transport)\b/i,
+      hints: ['transport', 'bensin', 'kendaraan', 'perjalanan'],
+      name: 'Transportasi',
+      icon: 'car',
+      color: '#2563EB',
+    },
+    {
+      re: /\b(belanja|indomaret|alfamart|superindo|sabun|beras|minyak|dapur|baju|sepatu|shopee|tokopedia|lazada)\b/i,
+      hints: ['belanja', 'kebutuhan', 'harian'],
+      name: 'Belanja',
+      icon: 'shopping-bag',
+      color: '#9333EA',
+    },
+    {
+      re: /\b(listrik|token|pln|pdam|air|wifi|internet|indihome|pulsa|kuota|paket\s+data|tagihan|sewa|kos|kontrakan)\b/i,
+      hints: ['tagihan', 'listrik', 'pulsa', 'hunian', 'utilitas'],
+      name: 'Tagihan & Pulsa',
+      icon: 'receipt',
+      color: '#DC2626',
+    },
+    {
+      re: /\b(obat|apotek|dokter|klinik|rumah\s+sakit|vitamin|sehat|kesehatan)\b/i,
+      hints: ['kesehatan', 'obat', 'medis'],
+      name: 'Kesehatan',
+      icon: 'heart-pulse',
+      color: '#E11D48',
+    },
+    {
+      re: /\b(nonton|bioskop|xxi|cgv|game|hiburan|netflix|spotify|karaoke)\b/i,
+      hints: ['hiburan', 'game', 'santai'],
+      name: 'Hiburan',
+      icon: 'gamepad',
+      color: '#06B6D4',
+    },
+  ];
+
+  for (const spec of expenseSpecs) {
+    if (spec.re.test(lower)) {
+      const found = sameTypeCats.find((c) =>
+        spec.hints.some((h) => c.name.toLowerCase().includes(h))
+      );
+      return {
+        matchedCategoryId: found?.id || sameTypeCats[0]?.id || '',
+        suggestedCategory: { name: spec.name, icon: spec.icon, color: spec.color },
+      };
+    }
+  }
+
+  return {
+    matchedCategoryId: sameTypeCats[0]?.id || '',
+    suggestedCategory: { name: 'Belanja Harian', icon: 'shopping-bag', color: '#2563EB' },
+  };
+}
+
+/**
+ * Local rule-based Indonesian command parser (100% offline, zero AI / API key).
+ * Examples:
+ * - "minum kopi 5000 bersama ridwan" -> expense, 5000, title: "Minum kopi", note: "bersama ridwan"
+ * - "andi beli kopi 10000 pakai qr" -> expense, 10000, title: "Andi beli kopi", paymentMethod: "QRIS", note: ""
+ * - "terima gaji 5jt bulan desember" -> income, 5000000, title: "Terima gaji", note: "bulan desember"
+ */
+export function parseQuickCommand(
+  rawInput: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forcedType?: TransactionType
+): ParsedQuickCommand {
+  const input = cleanSpaces(rawInput);
+  if (!input) {
+    return {
+      kind: 'transaction',
+      valid: false,
+      type: forcedType === 'income' ? 'income' : 'expense',
+      amount: 0,
+      title: '',
+      note: '',
+      paymentMethod: '',
+      matchedWalletId: wallets[0]?.id || '',
+      matchedCategoryId: '',
+      suggestedCategory: { name: 'Belanja Harian', icon: 'shopping-bag', color: '#2563EB' },
+    };
+  }
+
+  // 0. Check for "saldo awal <dompet> <nominal>" shortcut
+  const saldoAwalMatch = input.match(/^(?:atur\s+|isi\s+|set\s+)?saldo\s+awal\s+(.+)$/i);
+  if (saldoAwalMatch) {
+    const body = saldoAwalMatch[1];
+    const amtRe = /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
+    const mAmt = amtRe.exec(body);
+    const amount = mAmt ? parseAmountToken(mAmt[2], mAmt[3]) : 0;
+    const rawWalletName = cleanSpaces(
+      mAmt ? `${body.slice(0, mAmt.index)} ${body.slice(mAmt.index + mAmt[0].length)}` : body
+    );
+
+    const matchedRule = PAYMENT_RULES.find((r) => r.pattern.test(rawWalletName));
+    const existingWallet = wallets.find((w) => {
+      const wLower = w.name.toLowerCase();
+      if (rawWalletName && wLower.includes(rawWalletName.toLowerCase())) return true;
+      return matchedRule ? matchedRule.walletHints.some((h) => wLower.includes(h)) : false;
+    });
+
+    const displayWalletName =
+      existingWallet?.name || matchedRule?.label || capitalizeFirst(rawWalletName);
+
+    return {
+      kind: 'initial_balance',
+      valid: amount > 0 && Boolean(displayWalletName),
+      type: 'income',
+      amount,
+      title: displayWalletName ? `Saldo Awal ${displayWalletName}` : 'Saldo Awal',
+      note: 'Pengaturan saldo awal dompet',
+      paymentMethod: displayWalletName,
+      matchedWalletId: existingWallet?.id || '',
+      suggestedWallet: existingWallet
+        ? undefined
+        : displayWalletName
+          ? {
+              name: displayWalletName,
+              type: matchedRule?.walletType || 'ewallet',
+              color: matchedRule?.color || '#2563EB',
+            }
+          : undefined,
+      matchedCategoryId: '',
+      suggestedCategory: { name: 'Saldo Awal', icon: 'coins', color: '#2563EB' },
+    };
+  }
+
+  // 1. Detect payment method & strip its phrase cleanly
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    input,
+    wallets
+  );
+
+  // 2. Detect explicit '+' prefix signaling income
+  const hasPlusPrefix = /(?:^|\s)\+(?:rp\.?\s*)?\d/i.test(cleanedText);
+
+  // 3. Extract first valid amount token
+  const amountRegex =
+    /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
+  const amountMatch = amountRegex.exec(cleanedText);
+
+  let amount = 0;
+  let beforeAmount = cleanedText;
+  let afterAmount = '';
+
+  if (amountMatch) {
+    const fullMatched = amountMatch[1];
+    const numPart = amountMatch[2];
+    const unitPart = amountMatch[3];
+    amount = parseAmountToken(numPart, unitPart);
+
+    const matchStart = amountMatch.index + (amountMatch[0].length - fullMatched.length);
+    const matchEnd = amountMatch.index + amountMatch[0].length;
+    beforeAmount = cleanSpaces(cleanedText.slice(0, matchStart));
+    afterAmount = cleanSpaces(cleanedText.slice(matchEnd));
+  }
+
+  // 4. Determine Income vs Expense
+  let detectedType: 'expense' | 'income' = 'expense';
+  if (forcedType === 'income' || forcedType === 'expense') {
+    detectedType = forcedType;
+  } else if (hasPlusPrefix) {
+    detectedType = 'income';
+  } else if (INCOME_KEYWORDS_RE.test(input) && !EXPENSE_KEYWORDS_RE.test(input)) {
+    detectedType = 'income';
+  } else if (
+    /\b(gaji|bonus|thr|pemasukan|refund|cashback|komisi|terima\s+uang|dapat\s+uang|terima\s+gaji)\b/i.test(
+      input
+    )
+  ) {
+    detectedType = 'income';
+  }
+
+  // 5. Option B: Split into Title and Note
+  let title = '';
+  let note = '';
+
+  if (beforeAmount && afterAmount) {
+    title = capitalizeFirst(beforeAmount);
+    note = afterAmount;
+  } else if (beforeAmount) {
+    const contextSplit = beforeAmount.match(
+      /^(.+?)\s+((?:bersama|dengan|sama|bareng|buat|untuk)\s+.+)$/i
+    );
+    if (contextSplit) {
+      title = capitalizeFirst(contextSplit[1]);
+      note = contextSplit[2].trim();
+    } else {
+      title = capitalizeFirst(beforeAmount);
+    }
+  } else if (afterAmount) {
+    const contextSplit = afterAmount.match(
+      /^(.+?)\s+((?:bersama|dengan|sama|bareng|di|ke|dari|buat|untuk)\s+.+)$/i
+    );
+    if (contextSplit) {
+      title = capitalizeFirst(contextSplit[1]);
+      note = contextSplit[2].trim();
+    } else {
+      title = capitalizeFirst(afterAmount);
+    }
+  }
+
+  title = cleanSpaces(title.replace(/\b(sebesar|senilai|seharga|harga|total)\s*$/i, ''));
+  title = capitalizeFirst(title);
+
+  // 6. Match category
+  const { matchedCategoryId, suggestedCategory } = suggestCategory(
+    `${title} ${note}`,
+    detectedType,
+    categories
+  );
+
+  return {
+    kind: 'transaction',
+    valid: amount > 0 && Boolean(title),
+    type: detectedType,
+    amount,
+    title,
+    note,
+    paymentMethod,
+    matchedWalletId: matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || ''),
+    suggestedWallet,
+    matchedCategoryId,
+    suggestedCategory,
+  };
+}

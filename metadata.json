@@ -1,0 +1,8 @@
+{
+  "name": "Remix catatan",
+  "description": "",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": []
+}

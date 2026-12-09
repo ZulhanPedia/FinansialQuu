@@ -1,0 +1,1898 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  CalendarClock,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  GitBranch,
+  HandCoins,
+  Home,
+  LayoutGrid,
+  ListOrdered,
+  Lock,
+  PieChart,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Tags,
+  Target,
+  Wallet as WalletIcon,
+} from 'lucide-react';
+import { downloadTermuxGitHubBundle } from './services/apkPackageExporter';
+import { FinderTrafficLights } from './components/AppLogo';
+import { AppUpdateView } from './components/AppUpdateView';
+import { AuthGateScreen } from './components/AuthGateScreen';
+import { BudgetingView } from './components/BudgetingView';
+import { CategoriesView } from './components/CategoriesView';
+import { DashboardView } from './components/DashboardView';
+import { DebtsView } from './components/DebtsView';
+import { MoreMenuView } from './components/MoreMenuView';
+import { PinLockScreen } from './components/PinLockScreen';
+import { PreferencesSecurityView } from './components/PreferencesSecurityView';
+import { QuickEntryModal } from './components/QuickEntryModal';
+import { RecurringView } from './components/RecurringView';
+import { ReportsView } from './components/ReportsView';
+import { SavingsGoalsView } from './components/SavingsGoalsView';
+import { SpreadsheetSetupView } from './components/SpreadsheetSetupView';
+import { SyncCenterView } from './components/SyncCenterView';
+import { TransactionsView } from './components/TransactionsView';
+import { UpdatePopupModal, UpdatePopupState } from './components/UpdatePopupModal';
+import { UserProfileModal } from './components/UserProfileModal';
+import { WalletsView } from './components/WalletsView';
+import {
+  APP_VERSION,
+  CLEAN_INITIAL_STATE,
+  DEFAULT_CATEGORIES,
+  DEFAULT_WALLETS,
+  DEMO_FINANCE_STATE,
+} from './data/defaultData';
+import {
+  checkGitHubLatestRelease,
+  downloadAndInstallApk,
+  isNewerVersion,
+} from './services/githubUpdater';
+import { ParsedQuickCommand } from './services/quickCommandParser';
+import { pullFinanceSnapshot, pushFinanceSnapshot } from './services/syncService';
+import {
+  AppPreferences,
+  Category,
+  DebtRecord,
+  FinanceState,
+  MenuId,
+  RecurringItem,
+  SavingsGoal,
+  SyncConfig,
+  Transaction,
+  TransactionType,
+  UpdateConfig,
+  UpdateLogEntry,
+  Wallet,
+} from './types/finance';
+import { computeWalletBalance, formatIDR, generateId, toHHMM, toISODate } from './utils/format';
+
+const STORAGE_KEY = 'finalsialquu_state_v1';
+const DEFAULTS_SEEDED_KEY = 'finalsialquu_defaults_seeded_v1';
+const CLEAN_RESET_KEY = 'finalsialquu_clean_start_v2';
+
+function mergeDefaultWalletsAndCategories(
+  wallets: Wallet[],
+  categories: Category[]
+): { wallets: Wallet[]; categories: Category[] } {
+  const existingWallets = (Array.isArray(wallets) ? wallets : []).filter(
+    (w) => w.id !== 'w_qris' && w.name.trim().toLowerCase() !== 'qris'
+  );
+  const hasTunai = existingWallets.some(
+    (w) => w.id === 'w_tunai' || w.name.toLowerCase().includes('tunai')
+  );
+  const nextWallets = [
+    ...existingWallets,
+    ...(hasTunai ? [] : [DEFAULT_WALLETS[0]]),
+  ];
+
+  const existingCats = Array.isArray(categories) ? categories : [];
+  const missingCats = DEFAULT_CATEGORIES.filter(
+    (defCat) =>
+      !existingCats.some(
+        (c) =>
+          c.id === defCat.id ||
+          (c.type === defCat.type &&
+            c.name.trim().toLowerCase() === defCat.name.trim().toLowerCase())
+      )
+  );
+  const nextCategories = [...existingCats, ...missingCats];
+
+  return { wallets: nextWallets, categories: nextCategories };
+}
+
+const SUB_MENUS: MenuId[] = [
+  'savings',
+  'wallets',
+  'budgeting',
+  'recurring',
+  'debts',
+  'categories',
+  'sync_center',
+  'spreadsheet_setup',
+  'preferences',
+  'app_update',
+];
+
+const MENU_TITLES: Record<MenuId, string> = {
+  dashboard: 'Beranda',
+  transactions: 'Catatan Keuangan',
+  savings: 'Catatan Tabungan & Target',
+  reports: 'Laporan Keuangan',
+  more: 'Semua Menu',
+  wallets: 'Dompet & Rekening',
+  budgeting: 'Batas Pengeluaran',
+  recurring: 'Tagihan & Gaji Rutin',
+  debts: 'Utang & Piutang',
+  categories: 'Daftar Kategori',
+  sync_center: 'Simpan ke Google Sheets',
+  spreadsheet_setup: 'Hubungkan Google Sheets',
+  preferences: 'Pengaturan & PIN',
+  app_update: 'Update Aplikasi',
+};
+
+export function App() {
+  const [initialPostUpdatePopup] = useState<UpdatePopupState>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<FinanceState>;
+        const prevInstalled =
+          parsed?.updateConfig?.lastInstalledVersion ||
+          parsed?.updateConfig?.currentVersion ||
+          APP_VERSION;
+        if (prevInstalled && prevInstalled !== APP_VERSION) {
+          const matchedNotes =
+            parsed?.updateConfig?.latestRelease?.version === APP_VERSION
+              ? parsed.updateConfig.latestRelease.body
+              : `Aplikasi berhasil diperbarui ke versi v${APP_VERSION} tanpa menghapus data lokal.`;
+          return {
+            mode: 'updated',
+            fromVersion: prevInstalled,
+            toVersion: APP_VERSION,
+            releaseTitle:
+              parsed?.updateConfig?.latestRelease?.name || `FinalsialQuu v${APP_VERSION}`,
+            notes: matchedNotes,
+          };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+
+  const [state, setState] = useState<FinanceState>(() => {
+    try {
+      const hasDoneCleanReset = Boolean(localStorage.getItem(CLEAN_RESET_KEY));
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<FinanceState>;
+        const savedRepo = (parsed?.updateConfig?.githubRepo || '').trim();
+
+        if (!hasDoneCleanReset) {
+          const mergedCats = mergeDefaultWalletsAndCategories([], parsed?.categories || []).categories;
+          localStorage.setItem(CLEAN_RESET_KEY, '1');
+          localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
+          return {
+            ...CLEAN_INITIAL_STATE,
+            wallets: DEFAULT_WALLETS,
+            categories: mergedCats.length > 0 ? mergedCats : DEFAULT_CATEGORIES,
+            syncConfig: CLEAN_INITIAL_STATE.syncConfig,
+            updateConfig: {
+              ...CLEAN_INITIAL_STATE.updateConfig,
+              githubRepo: savedRepo || CLEAN_INITIAL_STATE.updateConfig.githubRepo,
+            },
+            preferences: { ...CLEAN_INITIAL_STATE.preferences, ...(parsed?.preferences || {}) },
+          };
+        }
+
+        if (parsed && Array.isArray(parsed.wallets) && Array.isArray(parsed.transactions)) {
+          const prevInstalled =
+            parsed.updateConfig?.lastInstalledVersion ||
+            parsed.updateConfig?.currentVersion ||
+            APP_VERSION;
+          const prevLogs = Array.isArray(parsed.updateLogs) ? parsed.updateLogs : [];
+          const upgraded = prevInstalled !== APP_VERSION;
+          const matchedNotes =
+            parsed.updateConfig?.latestRelease?.version === APP_VERSION
+              ? parsed.updateConfig.latestRelease.body
+              : `Aplikasi diperbarui ke v${APP_VERSION}.`;
+
+          const upgradeLog: UpdateLogEntry[] = upgraded
+            ? [
+                {
+                  id: generateId('ul'),
+                  timestamp: new Date().toISOString(),
+                  fromVersion: prevInstalled,
+                  toVersion: APP_VERSION,
+                  releaseTitle:
+                    parsed.updateConfig?.latestRelease?.name || `FinalsialQuu v${APP_VERSION}`,
+                  notes: matchedNotes,
+                  kind: 'updated' as const,
+                },
+                ...prevLogs,
+              ].slice(0, 40)
+            : prevLogs;
+
+          const hasSeededDefaults = Boolean(localStorage.getItem(DEFAULTS_SEEDED_KEY));
+          const rawWallets = (Array.isArray(parsed.wallets) ? parsed.wallets : []).filter(
+            (w) => w.id !== 'w_qris' && w.name.trim().toLowerCase() !== 'qris'
+          );
+          const rawCategories = Array.isArray(parsed.categories) ? parsed.categories : [];
+
+          let loadedWallets = rawWallets.length > 0 ? rawWallets : DEFAULT_WALLETS;
+          let loadedCategories = rawCategories.length > 0 ? rawCategories : DEFAULT_CATEGORIES;
+
+          if (!hasSeededDefaults) {
+            const merged = mergeDefaultWalletsAndCategories(rawWallets, rawCategories);
+            loadedWallets = merged.wallets;
+            loadedCategories = merged.categories;
+            localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
+          }
+
+          return {
+            ...CLEAN_INITIAL_STATE,
+            ...parsed,
+            wallets: loadedWallets,
+            categories: loadedCategories,
+            updateLogs: upgradeLog,
+            syncConfig: { ...CLEAN_INITIAL_STATE.syncConfig, ...(parsed.syncConfig || {}) },
+            updateConfig: {
+              ...CLEAN_INITIAL_STATE.updateConfig,
+              ...(parsed.updateConfig || {}),
+              githubRepo: savedRepo || CLEAN_INITIAL_STATE.updateConfig.githubRepo,
+              currentVersion: APP_VERSION,
+              lastInstalledVersion: APP_VERSION,
+            },
+            preferences: { ...CLEAN_INITIAL_STATE.preferences, ...(parsed.preferences || {}) },
+          };
+        }
+      }
+      localStorage.setItem(CLEAN_RESET_KEY, '1');
+      localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    return CLEAN_INITIAL_STATE;
+  });
+
+  const [activeMenu, setActiveMenu] = useState<MenuId>('dashboard');
+  const lastRootMenuRef = useRef<MenuId>('more');
+  const swipeRef = useRef<{ x: number; y: number; time: number; ignored: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!SUB_MENUS.includes(activeMenu)) {
+      lastRootMenuRef.current = activeMenu;
+    }
+  }, [activeMenu]);
+
+  const [quickModal, setQuickModal] = useState<{ open: boolean; editing: Transaction | null }>({
+    open: false,
+    editing: null,
+  });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !state.preferences.pinEnabled);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [bannerInstalling, setBannerInstalling] = useState(false);
+  const [updatePopup, setUpdatePopup] = useState<UpdatePopupState>(initialPostUpdatePopup);
+  const [popupDownloading, setPopupDownloading] = useState(false);
+  const [popupProgress, setPopupProgress] = useState(0);
+  const [popupStatus, setPopupStatus] = useState<string | null>(null);
+  const [popupError, setPopupError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Persist to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore quota errors
+    }
+  }, [state]);
+
+  // Automatic Dark / Light mode following system preference by default
+  useEffect(() => {
+    const applyTheme = () => {
+      const pref = state.preferences.theme;
+      const isDark =
+        pref === 'dark' ||
+        (pref === 'system' &&
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    applyTheme();
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', applyTheme);
+    return () => mq.removeEventListener('change', applyTheme);
+  }, [state.preferences.theme]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3200);
+  }, []);
+
+  const addUpdateLog = useCallback(
+    (entry: Omit<UpdateLogEntry, 'id' | 'timestamp'>) => {
+      const item: UpdateLogEntry = {
+        ...entry,
+        id: generateId('ul'),
+        timestamp: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        updateLogs: [item, ...prev.updateLogs].slice(0, 40),
+      }));
+    },
+    []
+  );
+
+  const checkGitHubUpdates = useCallback(
+    async (overrideRepo?: string, silent = false) => {
+      const targetRepo = (overrideRepo ?? state.updateConfig.githubRepo).trim();
+      const res = await checkGitHubLatestRelease(targetRepo);
+      const nowIso = new Date().toISOString();
+
+      if (res.ok && res.release) {
+        const release = res.release;
+        const newer = isNewerVersion(release.version, state.updateConfig.currentVersion);
+        setState((prev) => {
+          const alreadyLoggedAvailable = prev.updateLogs.some(
+            (l) => l.kind === 'available' && l.toVersion === release.version
+          );
+          const nextLogs: UpdateLogEntry[] = newer
+            ? alreadyLoggedAvailable
+              ? prev.updateLogs
+              : [
+                  {
+                    id: generateId('ul'),
+                    timestamp: nowIso,
+                    fromVersion: prev.updateConfig.currentVersion,
+                    toVersion: release.version,
+                    releaseTitle: release.name,
+                    notes: release.body,
+                    kind: 'available' as const,
+                  },
+                  ...prev.updateLogs,
+                ].slice(0, 40)
+            : silent
+              ? prev.updateLogs
+              : [
+                  {
+                    id: generateId('ul'),
+                    timestamp: nowIso,
+                    fromVersion: prev.updateConfig.currentVersion,
+                    toVersion: prev.updateConfig.currentVersion,
+                    releaseTitle: release.name,
+                    notes: `Tidak ada versi lebih baru (terpasang v${prev.updateConfig.currentVersion}).`,
+                    kind: 'check' as const,
+                  },
+                  ...prev.updateLogs,
+                ].slice(0, 40);
+
+          return {
+            ...prev,
+            updateConfig: {
+              ...prev.updateConfig,
+              githubRepo: targetRepo,
+              lastCheckedAt: nowIso,
+              latestRelease: release,
+            },
+            updateLogs: nextLogs,
+          };
+        });
+
+        if (newer) {
+          setPopupStatus(null);
+          setPopupError(null);
+          setPopupProgress(0);
+          setUpdatePopup((curr) =>
+            curr?.mode === 'updated'
+              ? curr
+              : {
+                  mode: 'available',
+                  currentVersion: state.updateConfig.currentVersion,
+                  release,
+                }
+          );
+        }
+
+        return {
+          ok: true,
+          isNewer: newer,
+          message: newer
+            ? `Pembaruan ${release.name} (v${release.version}) tersedia di GitHub Releases!`
+            : `Aplikasi sudah versi terbaru (v${state.updateConfig.currentVersion}).`,
+        };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        updateConfig: {
+          ...prev.updateConfig,
+          githubRepo: targetRepo,
+          lastCheckedAt: nowIso,
+        },
+        updateLogs: silent
+          ? prev.updateLogs
+          : [
+              {
+                id: generateId('ul'),
+                timestamp: nowIso,
+                fromVersion: prev.updateConfig.currentVersion,
+                toVersion: prev.updateConfig.currentVersion,
+                releaseTitle: targetRepo || 'GitHub',
+                notes: res.error || 'Gagal memeriksa rilis GitHub.',
+                kind: 'error' as const,
+              },
+              ...prev.updateLogs,
+            ].slice(0, 40),
+      }));
+
+      return {
+        ok: false,
+        message: res.error || 'Gagal memeriksa pembaruan.',
+      };
+    },
+    [state.updateConfig.githubRepo, state.updateConfig.currentVersion]
+  );
+
+  // Auto-check GitHub release on launch if repo is configured
+  useEffect(() => {
+    const { autoCheckOnLaunch, githubRepo } = state.updateConfig;
+    if (!autoCheckOnLaunch || !githubRepo.trim()) return;
+    let cancelled = false;
+    checkGitHubUpdates(githubRepo, true).then((res) => {
+      if (!cancelled && res.ok && res.isNewer) {
+        showToast(res.message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const hasUpdateAvailable = useMemo(() => {
+    if (!state.updateConfig.latestRelease) return false;
+    return isNewerVersion(
+      state.updateConfig.latestRelease.version,
+      state.updateConfig.currentVersion
+    );
+  }, [state.updateConfig]);
+
+  const handlePushSync = useCallback(
+    async (overrideState?: FinanceState) => {
+      const targetState = overrideState || state;
+      if (!targetState.syncConfig.webAppUrl.trim()) {
+        setActiveMenu('spreadsheet_setup');
+        showToast('Atur URL Google Apps Script terlebih dahulu.');
+        return;
+      }
+
+      setIsSyncing(true);
+      const res = await pushFinanceSnapshot(targetState.syncConfig, targetState);
+      setIsSyncing(false);
+
+      const nowIso = new Date().toISOString();
+      if (res.ok) {
+        setState((prev) => ({
+          ...prev,
+          transactions: prev.transactions.map((t) => ({ ...t, syncStatus: 'synced' })),
+          syncQueue: [],
+          syncConfig: {
+            ...prev.syncConfig,
+            lastSyncAt: nowIso,
+            spreadsheetUrl: res.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
+          },
+          syncLogs: [
+            {
+              id: generateId('sl'),
+              timestamp: nowIso,
+              direction: 'push' as const,
+              status: 'success' as const,
+              message: res.message || 'Data berhasil dikirim ke Google Spreadsheet.',
+            },
+            ...prev.syncLogs,
+          ].slice(0, 30),
+        }));
+        showToast('Berhasil sinkron ke Google Spreadsheet.');
+      } else {
+        setState((prev) => ({
+          ...prev,
+          syncLogs: [
+            {
+              id: generateId('sl'),
+              timestamp: nowIso,
+              direction: 'push' as const,
+              status: 'error' as const,
+              message: res.error || 'Gagal mengirim ke Google Spreadsheet.',
+            },
+            ...prev.syncLogs,
+          ].slice(0, 30),
+        }));
+        showToast(res.error || 'Sinkronisasi gagal, data tetap aman di antrean.');
+      }
+    },
+    [state, showToast]
+  );
+
+  const handlePullSync = useCallback(async () => {
+    if (!state.syncConfig.webAppUrl.trim()) {
+      setActiveMenu('spreadsheet_setup');
+      return;
+    }
+    setIsSyncing(true);
+    const res = await pullFinanceSnapshot(state.syncConfig);
+    setIsSyncing(false);
+
+    const nowIso = new Date().toISOString();
+    if (res.ok && res.data) {
+      setState((prev) => ({
+        ...prev,
+        wallets: res.data?.wallets?.length ? res.data.wallets : prev.wallets,
+        categories: res.data?.categories?.length ? res.data.categories : prev.categories,
+        transactions: res.data?.transactions || prev.transactions,
+        goals: res.data?.goals || prev.goals,
+        budgets: res.data?.budgets || prev.budgets,
+        recurring: res.data?.recurring || prev.recurring,
+        debts: res.data?.debts || prev.debts,
+        syncQueue: [],
+        syncConfig: {
+          ...prev.syncConfig,
+          lastSyncAt: nowIso,
+          spreadsheetUrl: res.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
+        },
+        syncLogs: [
+          {
+            id: generateId('sl'),
+            timestamp: nowIso,
+            direction: 'pull' as const,
+            status: 'success' as const,
+            message: 'Data terbaru berhasil ditarik dari Google Spreadsheet.',
+          },
+          ...prev.syncLogs,
+        ].slice(0, 30),
+      }));
+      showToast('Data berhasil ditarik dari Google Spreadsheet.');
+    } else {
+      setState((prev) => ({
+        ...prev,
+        syncLogs: [
+          {
+            id: generateId('sl'),
+            timestamp: nowIso,
+            direction: 'pull' as const,
+            status: 'error' as const,
+            message: res.error || 'Gagal menarik data dari Spreadsheet.',
+          },
+          ...prev.syncLogs,
+        ].slice(0, 30),
+      }));
+      showToast(res.error || 'Gagal menarik data dari Spreadsheet.');
+    }
+  }, [state.syncConfig, showToast]);
+
+  const handleSaveTransaction = (data: {
+    id?: string;
+    type: TransactionType;
+    amount: number;
+    title?: string;
+    paymentMethod?: string;
+    categoryId: string;
+    walletId: string;
+    toWalletId?: string;
+    date: string;
+    time: string;
+    note: string;
+  }) => {
+    const nowIso = new Date().toISOString();
+    const isEdit = Boolean(data.id);
+    const txId = data.id || generateId('tx');
+
+    const newTx: Transaction = {
+      id: txId,
+      type: data.type,
+      amount: data.amount,
+      title: data.title,
+      paymentMethod: data.paymentMethod,
+      categoryId: data.categoryId,
+      walletId: data.walletId,
+      toWalletId: data.toWalletId,
+      date: data.date,
+      time: data.time,
+      note: data.note,
+      syncStatus: 'pending',
+      updatedAt: nowIso,
+    };
+
+    const catName =
+      data.title ||
+      state.categories.find((c) => c.id === data.categoryId)?.name ||
+      (data.type === 'transfer' ? 'Pindah Saldo' : 'Catatan');
+
+    let nextStateSnapshot: FinanceState | null = null;
+    setState((prev) => {
+      const nextTransactions = isEdit
+        ? prev.transactions.map((t) => (t.id === txId ? newTx : t))
+        : [newTx, ...prev.transactions];
+
+      const queueItem = {
+        id: generateId('sq'),
+        action: 'upsert_transaction' as const,
+        entityId: txId,
+        label: `${data.type === 'income' ? 'Pemasukan' : data.type === 'expense' ? 'Pengeluaran' : 'Pindah Saldo'}: ${catName} (${formatIDR(data.amount)})`,
+        createdAt: nowIso,
+      };
+
+      const next: FinanceState = {
+        ...prev,
+        transactions: nextTransactions,
+        syncQueue: [queueItem, ...prev.syncQueue.filter((q) => q.entityId !== txId)],
+      };
+      nextStateSnapshot = next;
+      return next;
+    });
+
+    if (
+      state.syncConfig.autoSyncOnSave &&
+      state.syncConfig.webAppUrl.trim() &&
+      navigator.onLine &&
+      nextStateSnapshot
+    ) {
+      void handlePushSync(nextStateSnapshot);
+    }
+  };
+
+  const handleQuickCommandSave = (
+    parsed: ParsedQuickCommand,
+    overrideWalletId?: string
+  ) => {
+    if (parsed.kind === 'initial_balance') {
+      if (!parsed.valid || parsed.amount <= 0) return;
+      const fallbackName = parsed.suggestedWallet?.name || parsed.paymentMethod || 'Dompet Baru';
+      let savedWalletName = fallbackName;
+
+      setState((prev) => {
+        const requestedId = overrideWalletId || parsed.matchedWalletId;
+        const matchedExisting =
+          prev.wallets.find((w) => w.id === requestedId) ||
+          prev.wallets.find(
+            (w) => w.name.trim().toLowerCase() === fallbackName.trim().toLowerCase()
+          );
+
+        if (matchedExisting) {
+          savedWalletName = matchedExisting.name;
+          return {
+            ...prev,
+            wallets: prev.wallets.map((w) =>
+              w.id === matchedExisting.id ? { ...w, initialBalance: parsed.amount } : w
+            ),
+          };
+        }
+
+        const newWallet: Wallet = {
+          id: generateId('w'),
+          name: fallbackName,
+          type: parsed.suggestedWallet?.type || 'ewallet',
+          initialBalance: parsed.amount,
+          excludeFromSpendable: false,
+          color: parsed.suggestedWallet?.color || '#2563EB',
+          note: 'Saldo awal dari Catat Cepat',
+        };
+        savedWalletName = newWallet.name;
+        return {
+          ...prev,
+          wallets: [...prev.wallets, newWallet],
+        };
+      });
+
+      showToast(`Saldo awal ${savedWalletName} diatur ke ${formatIDR(parsed.amount)}.`);
+      return;
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const txId = generateId('tx');
+
+    let nextStateSnapshot: FinanceState | null = null;
+    setState((prev) => {
+      let nextWallets = prev.wallets;
+      let targetWalletId = overrideWalletId || parsed.matchedWalletId || '';
+
+      if (!targetWalletId && parsed.suggestedWallet) {
+        const existingByName = prev.wallets.find(
+          (w) => w.name.trim().toLowerCase() === parsed.suggestedWallet!.name.trim().toLowerCase()
+        );
+        if (existingByName) {
+          targetWalletId = existingByName.id;
+        } else {
+          const brandWallet: Wallet = {
+            id: generateId('w'),
+            name: parsed.suggestedWallet.name,
+            type: parsed.suggestedWallet.type,
+            initialBalance: 0,
+            excludeFromSpendable: false,
+            color: parsed.suggestedWallet.color,
+            note: 'Dibuat otomatis dari Catat Cepat',
+          };
+          nextWallets = [...prev.wallets, brandWallet];
+          targetWalletId = brandWallet.id;
+        }
+      }
+
+      if (!targetWalletId) {
+        targetWalletId = prev.wallets[0]?.id || '';
+      }
+
+      if (!targetWalletId) {
+        const defaultWallet: Wallet = {
+          id: generateId('w'),
+          name: 'Tunai',
+          type: 'cash',
+          initialBalance: 0,
+          excludeFromSpendable: false,
+          color: '#16A34A',
+          note: 'Dibuat otomatis dari Catat Cepat',
+        };
+        nextWallets = [defaultWallet];
+        targetWalletId = defaultWallet.id;
+      }
+
+      let nextCategories = prev.categories;
+      let targetCategoryId = parsed.matchedCategoryId;
+      if (!targetCategoryId) {
+        const existingSameName = prev.categories.find(
+          (c) =>
+            c.type === parsed.type &&
+            c.name.toLowerCase() === parsed.suggestedCategory.name.toLowerCase()
+        );
+        if (existingSameName) {
+          targetCategoryId = existingSameName.id;
+        } else {
+          const newCat: Category = {
+            id: generateId('cat'),
+            name: parsed.suggestedCategory.name,
+            type: parsed.type,
+            icon: parsed.suggestedCategory.icon,
+            color: parsed.suggestedCategory.color,
+          };
+          nextCategories = [...prev.categories, newCat];
+          targetCategoryId = newCat.id;
+        }
+      }
+
+      const newTx: Transaction = {
+        id: txId,
+        type: parsed.type,
+        amount: parsed.amount,
+        title: parsed.title,
+        paymentMethod: parsed.paymentMethod || undefined,
+        categoryId: targetCategoryId,
+        walletId: targetWalletId,
+        date: toISODate(now),
+        time: toHHMM(now),
+        note: parsed.note,
+        syncStatus: 'pending',
+        updatedAt: nowIso,
+      };
+
+      const queueItem = {
+        id: generateId('sq'),
+        action: 'upsert_transaction' as const,
+        entityId: txId,
+        label: `${parsed.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}: ${parsed.title} (${formatIDR(parsed.amount)})`,
+        createdAt: nowIso,
+      };
+
+      const next: FinanceState = {
+        ...prev,
+        wallets: nextWallets,
+        categories: nextCategories,
+        transactions: [newTx, ...prev.transactions],
+        syncQueue: [queueItem, ...prev.syncQueue],
+      };
+      nextStateSnapshot = next;
+      return next;
+    });
+
+    if (
+      state.syncConfig.autoSyncOnSave &&
+      state.syncConfig.webAppUrl.trim() &&
+      navigator.onLine &&
+      nextStateSnapshot
+    ) {
+      void handlePushSync(nextStateSnapshot);
+    }
+    showToast(`${parsed.title} (${formatIDR(parsed.amount)}) dicatat.`);
+  };
+
+  const handleDeleteTransaction = (id: string) => {
+    const nowIso = new Date().toISOString();
+    const target = state.transactions.find((t) => t.id === id);
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.filter((t) => t.id !== id),
+      syncQueue: [
+        {
+          id: generateId('sq'),
+          action: 'delete_transaction',
+          entityId: id,
+          label: `Hapus catatan (${target ? formatIDR(target.amount) : id})`,
+          createdAt: nowIso,
+        },
+        ...prev.syncQueue.filter((q) => q.entityId !== id),
+      ],
+    }));
+    showToast('Catatan dihapus.');
+  };
+
+  const handleGoalTransaction = (params: {
+    goalId: string;
+    kind: 'deposit' | 'withdraw';
+    amount: number;
+    fromOrToWalletId: string;
+    note: string;
+  }) => {
+    const goal = state.goals.find((g) => g.id === params.goalId);
+    if (!goal) return;
+
+    if (!Number.isFinite(params.amount) || params.amount <= 0) {
+      showToast('Jumlah uang tidak boleh minus atau nol. Catatan tidak berubah.');
+      return;
+    }
+
+    if (params.kind === 'withdraw' && params.amount > goal.currentAmount) {
+      showToast(
+        `Jumlah pengambilan melebihi sisa tabungan (${formatIDR(goal.currentAmount)}). Catatan tidak berubah.`
+      );
+      return;
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const txId = generateId('tx');
+
+    const sourceWalletId =
+      params.kind === 'deposit' ? params.fromOrToWalletId : goal.walletId;
+    const destWalletId =
+      params.kind === 'deposit' ? goal.walletId : params.fromOrToWalletId;
+
+    const tx: Transaction = {
+      id: txId,
+      type: 'transfer',
+      amount: params.amount,
+      categoryId: 'transfer',
+      walletId: sourceWalletId,
+      toWalletId: destWalletId,
+      goalId: goal.id,
+      date: toISODate(now),
+      time: toHHMM(now),
+      note: params.note,
+      syncStatus: 'pending',
+      updatedAt: nowIso,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      goals: prev.goals.map((g) => {
+        if (g.id !== goal.id) return g;
+        const nextCurrent =
+          params.kind === 'deposit'
+            ? g.currentAmount + params.amount
+            : g.currentAmount - params.amount;
+        return {
+          ...g,
+          currentAmount: nextCurrent,
+          deposits: [
+            {
+              id: generateId('dep'),
+              date: toISODate(now),
+              amount: params.amount,
+              walletId: params.fromOrToWalletId,
+              kind: params.kind,
+              note: params.note,
+            },
+            ...g.deposits,
+          ],
+        };
+      }),
+      syncQueue: [
+        {
+          id: generateId('sq'),
+          action: 'upsert_transaction',
+          entityId: txId,
+          label: `${params.kind === 'deposit' ? 'Catat Tambah' : 'Catat Pakai'} Tabungan: ${goal.name} (${formatIDR(params.amount)})`,
+          createdAt: nowIso,
+        },
+        ...prev.syncQueue,
+      ],
+    }));
+    showToast(
+      params.kind === 'deposit'
+        ? `Penambahan tabungan ${goal.name} dicatat.`
+        : `Penggunaan tabungan ${goal.name} dicatat.`
+    );
+  };
+
+  const handleAdjustWalletBalance = (walletId: string, actualBalance: number) => {
+    const wallet = state.wallets.find((w) => w.id === walletId);
+    if (!wallet) return;
+    const current = computeWalletBalance(wallet, state.transactions);
+    const diff = actualBalance - current;
+    if (diff === 0) {
+      showToast('Saldo catatan sudah sesuai, tidak ada selisih.');
+      return;
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const isIncome = diff > 0;
+    const catId = isIncome
+      ? state.categories.find((c) => c.type === 'income')?.id || 'cat_bonus'
+      : state.categories.find((c) => c.type === 'expense')?.id || 'cat_belanja';
+
+    const txId = generateId('tx');
+    const adjTx: Transaction = {
+      id: txId,
+      type: isIncome ? 'income' : 'expense',
+      amount: Math.abs(diff),
+      categoryId: catId,
+      walletId,
+      date: toISODate(now),
+      time: toHHMM(now),
+      note: `Penyesuaian saldo ${wallet.name}`,
+      syncStatus: 'pending',
+      updatedAt: nowIso,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [adjTx, ...prev.transactions],
+      syncQueue: [
+        {
+          id: generateId('sq'),
+          action: 'upsert_transaction',
+          entityId: txId,
+          label: `Koreksi saldo ${wallet.name} (${formatIDR(Math.abs(diff))})`,
+          createdAt: nowIso,
+        },
+        ...prev.syncQueue,
+      ],
+    }));
+    showToast(`Catatan saldo ${wallet.name} disesuaikan.`);
+  };
+
+  const handleLogRecurringNow = (item: RecurringItem) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const txId = generateId('tx');
+    const newTx: Transaction = {
+      id: txId,
+      type: item.type,
+      amount: item.amount,
+      categoryId: item.categoryId,
+      walletId: item.walletId,
+      date: toISODate(now),
+      time: toHHMM(now),
+      note: `${item.title} (Rutin)`,
+      syncStatus: 'pending',
+      updatedAt: nowIso,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [newTx, ...prev.transactions],
+      recurring: prev.recurring.map((r) =>
+        r.id === item.id ? { ...r, lastLoggedPeriod: periodKey } : r
+      ),
+      syncQueue: [
+        {
+          id: generateId('sq'),
+          action: 'upsert_transaction',
+          entityId: txId,
+          label: `Rutin: ${item.title} (${formatIDR(item.amount)})`,
+          createdAt: nowIso,
+        },
+        ...prev.syncQueue,
+      ],
+    }));
+    showToast(`${item.title} berhasil dicatat.`);
+  };
+
+  const handleRecordDebtPayment = (params: {
+    debtId: string;
+    amount: number;
+    walletId: string;
+    updateWallet: boolean;
+    note: string;
+  }) => {
+    const debt = state.debts.find((d) => d.id === params.debtId);
+    if (!debt) return;
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    let extraTx: Transaction | null = null;
+    if (params.updateWallet && params.walletId) {
+      const isReceivable = debt.kind === 'receivable';
+      const catId = isReceivable
+        ? state.categories.find((c) => c.type === 'income')?.id || 'cat_bonus'
+        : state.categories.find((c) => c.type === 'expense')?.id || 'cat_tagihan';
+      extraTx = {
+        id: generateId('tx'),
+        type: isReceivable ? 'income' : 'expense',
+        amount: params.amount,
+        categoryId: catId,
+        walletId: params.walletId,
+        debtId: debt.id,
+        date: toISODate(now),
+        time: toHHMM(now),
+        note: params.note,
+        syncStatus: 'pending',
+        updatedAt: nowIso,
+      };
+    }
+
+    setState((prev) => ({
+      ...prev,
+      transactions: extraTx ? [extraTx, ...prev.transactions] : prev.transactions,
+      debts: prev.debts.map((d) =>
+        d.id === debt.id
+          ? {
+              ...d,
+              paidAmount: Math.min(d.totalAmount, d.paidAmount + params.amount),
+              payments: [
+                {
+                  id: generateId('dp'),
+                  date: toISODate(now),
+                  amount: params.amount,
+                  walletId: params.walletId,
+                  note: params.note,
+                },
+                ...d.payments,
+              ],
+            }
+          : d
+      ),
+      syncQueue: extraTx
+        ? [
+            {
+              id: generateId('sq'),
+              action: 'upsert_transaction',
+              entityId: extraTx.id,
+              label: `Pembayaran ${debt.personName} (${formatIDR(params.amount)})`,
+              createdAt: nowIso,
+            },
+            ...prev.syncQueue,
+          ]
+        : prev.syncQueue,
+    }));
+    showToast('Catatan pembayaran disimpan.');
+  };
+
+  if (!state.preferences.isLoggedIn) {
+    return (
+      <AuthGateScreen
+        onAuthenticated={(userName, userEmail) => {
+          setState((prev) => {
+            const merged = mergeDefaultWalletsAndCategories(prev.wallets, prev.categories);
+            try {
+              localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
+            } catch {
+              // ignore
+            }
+            return {
+              ...prev,
+              wallets: merged.wallets,
+              categories: merged.categories,
+              preferences: {
+                ...prev.preferences,
+                userName,
+                userEmail,
+                isLoggedIn: true,
+              },
+            };
+          });
+          setIsUnlocked(true);
+          showToast(`Selamat datang, ${userName}!`);
+        }}
+      />
+    );
+  }
+
+  if (state.preferences.pinEnabled && !isUnlocked) {
+    return (
+      <PinLockScreen
+        expectedPin={state.preferences.pinCode}
+        userName={state.preferences.userName}
+        onUnlock={() => setIsUnlocked(true)}
+      />
+    );
+  }
+
+  const desktopNavGroups: {
+    title: string;
+    items: { id: MenuId; label: string; Icon: React.FC<{ className?: string }> }[];
+  }[] = [
+    {
+      title: 'Utama',
+      items: [
+        { id: 'dashboard', label: 'Beranda', Icon: Home },
+        { id: 'transactions', label: 'Catatan Keuangan', Icon: ListOrdered },
+        { id: 'savings', label: 'Target Tabungan', Icon: Target },
+        { id: 'reports', label: 'Laporan Keuangan', Icon: BarChart3 },
+      ],
+    },
+    {
+      title: 'Atur Uang',
+      items: [
+        { id: 'wallets', label: 'Dompet & Rekening', Icon: WalletIcon },
+        { id: 'budgeting', label: 'Batas Pengeluaran', Icon: PieChart },
+        { id: 'recurring', label: 'Tagihan & Gaji Rutin', Icon: CalendarClock },
+        { id: 'debts', label: 'Utang & Piutang', Icon: HandCoins },
+        { id: 'categories', label: 'Daftar Kategori', Icon: Tags },
+      ],
+    },
+    {
+      title: 'Cadangan & Update',
+      items: [
+        { id: 'sync_center', label: 'Simpan ke Google Sheets', Icon: RefreshCw },
+        { id: 'spreadsheet_setup', label: 'Hubungkan Google Sheets', Icon: FileSpreadsheet },
+        { id: 'preferences', label: 'Pengaturan & PIN', Icon: ShieldCheck },
+        { id: 'app_update', label: 'Update Aplikasi', Icon: GitBranch },
+      ],
+    },
+  ];
+
+  const isSubMenu = SUB_MENUS.includes(activeMenu);
+  const { isLoggedIn, userName } = state.preferences;
+
+  const renderUserChip = () => (
+    <button
+      type="button"
+      onClick={() => setProfileModalOpen(true)}
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800/90 border border-zinc-200/90 dark:border-zinc-700/80 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+      aria-label="Profil pengguna login"
+    >
+      <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+      </span>
+      <span className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[110px]">
+        {isLoggedIn ? userName : 'Masuk Akun'}
+      </span>
+    </button>
+  );
+
+  return (
+    <div className="min-h-dvh flex flex-col lg:flex-row bg-[#ECEEF1] dark:bg-[#111215] text-zinc-900 dark:text-zinc-100">
+      {/* Desktop Frosted Finder Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-zinc-100/80 dark:bg-zinc-900/80 backdrop-blur-md border-r border-zinc-200/80 dark:border-zinc-800 sticky top-0 h-dvh select-none">
+        <div className="px-3.5 pt-3 pb-1 flex items-center justify-between">
+          <FinderTrafficLights />
+        </div>
+        <div className="p-3 pt-2">
+          <button
+            type="button"
+            onClick={() => setQuickModal({ open: true, editing: null })}
+            className="w-full h-9 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Catat Transaksi
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 pb-6 space-y-5" aria-label="Menu Utama">
+          {desktopNavGroups.map((group) => (
+            <div key={group.title} className="space-y-0.5">
+              <p className="px-2.5 mb-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                {group.title}
+              </p>
+              {group.items.map(({ id, label, Icon }) => {
+                const active = activeMenu === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveMenu(id)}
+                    className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white font-semibold'
+                        : 'text-zinc-700 dark:text-zinc-300 font-medium hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {id === 'sync_center' && state.syncQueue.length > 0 && (
+                      <span
+                        className={`text-[11px] font-bold tabular-nums ${
+                          active ? 'text-blue-100' : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {state.syncQueue.length}
+                      </span>
+                    )}
+                    {id === 'app_update' && hasUpdateAvailable && (
+                      <span
+                        className={`text-[11px] font-bold ${
+                          active ? 'text-blue-100' : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      >
+                        Baru
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </aside>
+
+      {/* Main Column (supports swipe-right to go back from sub-menus) */}
+      <div
+        className="flex-1 flex flex-col min-w-0"
+        onTouchStart={(e) => {
+          if (e.touches.length !== 1) return;
+          const target = e.target as HTMLElement | null;
+          const ignored = Boolean(
+            target?.closest('input, textarea, select, [data-no-swipe="true"], .overflow-x-auto')
+          );
+          swipeRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+            time: Date.now(),
+            ignored,
+          };
+        }}
+        onTouchEnd={(e) => {
+          if (!swipeRef.current || swipeRef.current.ignored || !isSubMenu) {
+            swipeRef.current = null;
+            return;
+          }
+          const touch = e.changedTouches[0];
+          const dx = touch.clientX - swipeRef.current.x;
+          const dy = touch.clientY - swipeRef.current.y;
+          const dt = Date.now() - swipeRef.current.time;
+          swipeRef.current = null;
+
+          if (dx > 65 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 700) {
+            setActiveMenu(lastRootMenuRef.current || 'more');
+          }
+        }}
+      >
+        {/* Compact Mobile Top Bar (Traffic lights on top-left + clicked menu title only, User chip on top-right) */}
+        <header className="lg:hidden sticky top-0 z-30 bg-zinc-100/90 dark:bg-zinc-900/90 backdrop-blur-md border-b border-zinc-200/80 dark:border-zinc-800 px-3 h-10 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FinderTrafficLights compact />
+            {isSubMenu && (
+              <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 leading-tight truncate">
+                {MENU_TITLES[activeMenu]}
+              </p>
+            )}
+          </div>
+
+          {/* Right Zone: Sync + Pin Lock + User Name Box */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => handlePushSync()}
+              aria-label="Kirim data ke Google Sheets"
+              className="w-7 h-7 flex items-center justify-center rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            </button>
+            {state.preferences.pinEnabled && (
+              <button
+                type="button"
+                onClick={() => setIsUnlocked(false)}
+                aria-label="Kunci aplikasi"
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {renderUserChip()}
+          </div>
+        </header>
+
+        {/* Compact Desktop Top Bar */}
+        <header className="hidden lg:flex items-center justify-between gap-6 px-5 h-10 bg-zinc-100/80 dark:bg-zinc-900/80 backdrop-blur-md border-b border-zinc-200/80 dark:border-zinc-800 sticky top-0 z-20">
+          <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0">
+            {activeMenu === 'dashboard' ? '' : MENU_TITLES[activeMenu]}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handlePushSync()}
+              disabled={isSyncing}
+              className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3 h-3 text-blue-600 dark:text-blue-400 ${isSyncing ? 'animate-spin' : ''}`} />
+              {state.syncQueue.length > 0
+                ? `Kirim (${state.syncQueue.length})`
+                : 'Simpan Sheets'}
+            </button>
+
+            {state.preferences.pinEnabled && (
+              <button
+                type="button"
+                onClick={() => setIsUnlocked(false)}
+                className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 flex items-center gap-1 whitespace-nowrap"
+              >
+                <Lock className="w-3 h-3" />
+                Kunci
+              </button>
+            )}
+
+            {renderUserChip()}
+          </div>
+        </header>
+
+        {/* Content Viewport */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8 space-y-4">
+          {/* Auto-detected GitHub APK Update Banner */}
+          {hasUpdateAvailable && state.updateConfig.latestRelease && !bannerDismissed && (
+            <div className="rounded-2xl bg-blue-600 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate">
+                  Pembaruan Tersedia: {state.updateConfig.latestRelease.name}
+                </p>
+                <p className="text-[11px] text-blue-100 truncate">
+                  Versi v{state.updateConfig.latestRelease.version} siap dipasang (terpasang v{state.updateConfig.currentVersion})
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {state.updateConfig.latestRelease.apkUrl && (
+                  <button
+                    type="button"
+                    disabled={bannerInstalling}
+                    onClick={async () => {
+                      const rel = state.updateConfig.latestRelease;
+                      if (!rel?.apkUrl) return;
+                      setBannerInstalling(true);
+                      try {
+                        const res = await downloadAndInstallApk({
+                          apkUrl: rel.apkUrl,
+                          version: rel.version,
+                        });
+                        addUpdateLog({
+                          fromVersion: state.updateConfig.currentVersion,
+                          toVersion: rel.version,
+                          releaseTitle: rel.name,
+                          notes: res.message,
+                          kind: 'download',
+                        });
+                        showToast(res.message);
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : 'Gagal mengunduh APK.';
+                        showToast(msg);
+                      } finally {
+                        setBannerInstalling(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {bannerInstalling ? 'Mengunduh...' : 'Install Update'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveMenu('app_update')}
+                  className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  Log &amp; Detail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBannerDismissed(true)}
+                  className="px-2 py-1 text-xs text-blue-100 hover:text-white"
+                  aria-label="Tutup banner update"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeMenu === 'dashboard' && (
+            <DashboardView
+              wallets={state.wallets}
+              categories={state.categories}
+              transactions={state.transactions}
+              goals={state.goals}
+              budgets={state.budgets}
+              paydayStartDay={state.preferences.paydayStartDay}
+              pendingCount={state.syncQueue.length}
+              isSyncing={isSyncing}
+              hideBalances={state.preferences.hideBalances}
+              onToggleHideBalances={() =>
+                setState((prev) => ({
+                  ...prev,
+                  preferences: {
+                    ...prev.preferences,
+                    hideBalances: !prev.preferences.hideBalances,
+                  },
+                }))
+              }
+              onNavigate={setActiveMenu}
+              onQuickAdd={() => setQuickModal({ open: true, editing: null })}
+              onQuickCommandSave={handleQuickCommandSave}
+              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
+              onQuickSync={() => handlePushSync()}
+            />
+          )}
+
+          {activeMenu === 'transactions' && (
+            <TransactionsView
+              transactions={state.transactions}
+              categories={state.categories}
+              wallets={state.wallets}
+              hideBalances={state.preferences.hideBalances}
+              onAddNew={() => setQuickModal({ open: true, editing: null })}
+              onEdit={(tx) => setQuickModal({ open: true, editing: tx })}
+              onDelete={handleDeleteTransaction}
+            />
+          )}
+
+          {activeMenu === 'savings' && (
+            <SavingsGoalsView
+              goals={state.goals}
+              wallets={state.wallets}
+              hideBalances={state.preferences.hideBalances}
+              onAlert={(msg) => showToast(msg)}
+              onAddGoal={(goalData: Omit<SavingsGoal, 'id' | 'deposits'>) => {
+                setState((prev) => ({
+                  ...prev,
+                  goals: [
+                    ...prev.goals,
+                    { ...goalData, id: generateId('goal'), deposits: [] },
+                  ],
+                }));
+                showToast('Target tabungan baru ditambahkan.');
+              }}
+              onGoalTransaction={handleGoalTransaction}
+              onDeleteGoal={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  goals: prev.goals.filter((g) => g.id !== id),
+                }));
+                showToast('Target tabungan dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'reports' && (
+            <ReportsView
+              transactions={state.transactions}
+              categories={state.categories}
+              wallets={state.wallets}
+              hideBalances={state.preferences.hideBalances}
+            />
+          )}
+
+          {activeMenu === 'more' && (
+            <MoreMenuView
+              pendingSyncCount={state.syncQueue.length}
+              currentVersion={state.updateConfig.currentVersion}
+              hasUpdateAvailable={hasUpdateAvailable}
+              onNavigate={setActiveMenu}
+              onDownloadZip={async () => {
+                try {
+                  await downloadTermuxGitHubBundle();
+                  showToast('File ZIP proyek berhasil diunduh!');
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
+                }
+              }}
+            />
+          )}
+
+          {activeMenu === 'wallets' && (
+            <WalletsView
+              wallets={state.wallets}
+              transactions={state.transactions}
+              hideBalances={state.preferences.hideBalances}
+              onAddWallet={(w: Omit<Wallet, 'id'>) => {
+                setState((prev) => ({
+                  ...prev,
+                  wallets: [...prev.wallets, { ...w, id: generateId('w') }],
+                }));
+                showToast(`Dompet ${w.name} ditambahkan.`);
+              }}
+              onSaveInitialBalances={(updates, newWallets = []) => {
+                setState((prev) => {
+                  const updateMap = new Map(updates.map((u) => [u.id, u.initialBalance]));
+                  const updated = prev.wallets.map((w) =>
+                    updateMap.has(w.id)
+                      ? { ...w, initialBalance: updateMap.get(w.id)! }
+                      : w
+                  );
+                  const created = newWallets.map((nw) => ({ ...nw, id: generateId('w') }));
+                  return {
+                    ...prev,
+                    wallets: [...updated, ...created],
+                  };
+                });
+                showToast('Saldo awal dompet berhasil disimpan.');
+              }}
+              onToggleExclude={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  wallets: prev.wallets.map((w) =>
+                    w.id === id
+                      ? { ...w, excludeFromSpendable: !w.excludeFromSpendable }
+                      : w
+                  ),
+                }))
+              }
+              onAdjustBalance={handleAdjustWalletBalance}
+              onDeleteWallet={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  wallets: prev.wallets.filter((w) => w.id !== id),
+                }));
+                showToast('Dompet dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'budgeting' && (
+            <BudgetingView
+              budgets={state.budgets}
+              categories={state.categories}
+              transactions={state.transactions}
+              paydayStartDay={state.preferences.paydayStartDay}
+              hideBalances={state.preferences.hideBalances}
+              onSaveBudget={(categoryId, limitAmount) => {
+                setState((prev) => {
+                  const exists = prev.budgets.find((b) => b.categoryId === categoryId);
+                  if (exists) {
+                    return {
+                      ...prev,
+                      budgets: prev.budgets.map((b) =>
+                        b.categoryId === categoryId ? { ...b, limitAmount } : b
+                      ),
+                    };
+                  }
+                  return {
+                    ...prev,
+                    budgets: [
+                      ...prev.budgets,
+                      { id: generateId('b'), categoryId, limitAmount },
+                    ],
+                  };
+                });
+                showToast('Batas anggaran disimpan.');
+              }}
+              onDeleteBudget={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  budgets: prev.budgets.filter((b) => b.id !== id),
+                }));
+                showToast('Anggaran dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'recurring' && (
+            <RecurringView
+              items={state.recurring}
+              categories={state.categories}
+              wallets={state.wallets}
+              hideBalances={state.preferences.hideBalances}
+              onAddItem={(item) => {
+                setState((prev) => ({
+                  ...prev,
+                  recurring: [...prev.recurring, { ...item, id: generateId('rec') }],
+                }));
+                showToast('Jadwal rutin ditambahkan.');
+              }}
+              onLogNow={handleLogRecurringNow}
+              onDeleteItem={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  recurring: prev.recurring.filter((r) => r.id !== id),
+                }));
+                showToast('Jadwal rutin dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'debts' && (
+            <DebtsView
+              debts={state.debts}
+              wallets={state.wallets}
+              hideBalances={state.preferences.hideBalances}
+              onAddDebt={(d: Omit<DebtRecord, 'id' | 'payments' | 'paidAmount'>) => {
+                setState((prev) => ({
+                  ...prev,
+                  debts: [
+                    ...prev.debts,
+                    { ...d, id: generateId('debt'), paidAmount: 0, payments: [] },
+                  ],
+                }));
+                showToast('Catatan utang/piutang disimpan.');
+              }}
+              onRecordPayment={handleRecordDebtPayment}
+              onDeleteDebt={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  debts: prev.debts.filter((d) => d.id !== id),
+                }));
+                showToast('Catatan utang/piutang dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'categories' && (
+            <CategoriesView
+              categories={state.categories}
+              onAddCategory={(cat: Omit<Category, 'id'>) => {
+                setState((prev) => ({
+                  ...prev,
+                  categories: [...prev.categories, { ...cat, id: generateId('cat') }],
+                }));
+                showToast(`Kategori ${cat.name} ditambahkan.`);
+              }}
+              onDeleteCategory={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  categories: prev.categories.filter((c) => c.id !== id),
+                }));
+                showToast('Kategori dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'sync_center' && (
+            <SyncCenterView
+              syncConfig={state.syncConfig}
+              syncQueue={state.syncQueue}
+              syncLogs={state.syncLogs}
+              isSyncing={isSyncing}
+              onPushNow={() => handlePushSync()}
+              onPullNow={handlePullSync}
+              onNavigate={setActiveMenu}
+            />
+          )}
+
+          {activeMenu === 'spreadsheet_setup' && (
+            <SpreadsheetSetupView
+              syncConfig={state.syncConfig}
+              onSaveConfig={(next: SyncConfig) =>
+                setState((prev) => ({ ...prev, syncConfig: next }))
+              }
+            />
+          )}
+
+          {activeMenu === 'preferences' && (
+            <PreferencesSecurityView
+              state={state}
+              onUpdatePreferences={(prefs: AppPreferences) =>
+                setState((prev) => ({ ...prev, preferences: prefs }))
+              }
+              onRestoreJson={(nextState) => setState(nextState)}
+              onResetEmpty={() =>
+                setState((prev) => ({
+                  ...CLEAN_INITIAL_STATE,
+                  preferences: {
+                    ...CLEAN_INITIAL_STATE.preferences,
+                    userName: prev.preferences.userName,
+                    userEmail: prev.preferences.userEmail,
+                    isLoggedIn: prev.preferences.isLoggedIn,
+                    theme: prev.preferences.theme,
+                  },
+                }))
+              }
+              onLoadDemo={() => setState(DEMO_FINANCE_STATE)}
+            />
+          )}
+
+          {activeMenu === 'app_update' && (
+            <AppUpdateView
+              updateConfig={state.updateConfig}
+              updateLogs={state.updateLogs}
+              onUpdateConfig={(next: UpdateConfig) =>
+                setState((prev) => ({ ...prev, updateConfig: next }))
+              }
+              onAddUpdateLog={addUpdateLog}
+              onCheckNow={(overrideRepo) => checkGitHubUpdates(overrideRepo, false)}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Fixed Bottom Bar (Finder Frosted Chrome + Raised Blue + Button) */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-zinc-100/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-5 items-center px-1"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveMenu('dashboard')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+            activeMenu === 'dashboard'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          <Home className="w-5 h-5" />
+          <span>Beranda</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveMenu('transactions')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+            activeMenu === 'transactions'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          <ListOrdered className="w-5 h-5" />
+          <span>Transaksi</span>
+        </button>
+
+        {/* Center Raised + Button */}
+        <div className="flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setQuickModal({ open: true, editing: null })}
+            aria-label="Catat Transaksi Cepat"
+            className="-mt-6 w-13 h-13 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-900/25 flex items-center justify-center active:scale-95 transition-transform border-4 border-[#ECEEF1] dark:border-[#111215]"
+          >
+            <Plus className="w-6 h-6 stroke-[2.5]" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveMenu('reports')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+            activeMenu === 'reports'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          <BarChart3 className="w-5 h-5" />
+          <span>Laporan</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveMenu('more')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+            activeMenu === 'more' || isSubMenu
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          <LayoutGrid className="w-5 h-5" />
+          <span>Menu</span>
+        </button>
+      </nav>
+
+      {/* Quick Entry Modal */}
+      <QuickEntryModal
+        open={quickModal.open}
+        editing={quickModal.editing}
+        categories={state.categories}
+        wallets={state.wallets}
+        onOpenWallets={() => setActiveMenu('wallets')}
+        onOpenCategories={() => setActiveMenu('categories')}
+        onClose={() => setQuickModal({ open: false, editing: null })}
+        onSave={handleSaveTransaction}
+      />
+
+      {/* User Login / Profile Modal */}
+      <UserProfileModal
+        open={profileModalOpen}
+        preferences={state.preferences}
+        onClose={() => setProfileModalOpen(false)}
+        onSaveProfile={(name, email) => {
+          setState((prev) => ({
+            ...prev,
+            preferences: {
+              ...prev.preferences,
+              userName: name,
+              userEmail: email,
+              isLoggedIn: true,
+            },
+          }));
+          showToast(`Masuk sebagai ${name}.`);
+        }}
+        onLogout={() => {
+          setState((prev) => ({
+            ...prev,
+            preferences: {
+              ...prev.preferences,
+              userName: 'Belum Login',
+              userEmail: '',
+              isLoggedIn: false,
+            },
+          }));
+          showToast('Anda keluar dari profil pengguna.');
+        }}
+      />
+
+      {/* Before-Update & After-Update Popup Modal */}
+      <UpdatePopupModal
+        popup={updatePopup}
+        downloading={popupDownloading}
+        progress={popupProgress}
+        statusText={popupStatus}
+        errorText={popupError}
+        onInstallNow={async () => {
+          if (updatePopup?.mode !== 'available') return;
+          const rel = updatePopup.release;
+          const apkUrl = rel.apkUrl;
+          if (!apkUrl) return;
+          setPopupDownloading(true);
+          setPopupProgress(5);
+          setPopupStatus(null);
+          setPopupError(null);
+          try {
+            const res = await downloadAndInstallApk({
+              apkUrl,
+              version: rel.version,
+              onProgress: (pct) => setPopupProgress(pct),
+            });
+            addUpdateLog({
+              fromVersion: state.updateConfig.currentVersion,
+              toVersion: rel.version,
+              releaseTitle: rel.name,
+              notes: res.message,
+              kind: 'download',
+            });
+            if (res.needsPermission) {
+              setPopupError(res.message);
+            } else {
+              setPopupStatus(res.message);
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Gagal mengunduh/memasang APK.';
+            setPopupError(msg);
+            addUpdateLog({
+              fromVersion: state.updateConfig.currentVersion,
+              toVersion: rel.version,
+              releaseTitle: rel.name,
+              notes: msg,
+              kind: 'error',
+            });
+          } finally {
+            setPopupDownloading(false);
+          }
+        }}
+        onOpenUpdatePage={() => setActiveMenu('app_update')}
+        onClose={() => setUpdatePopup(null)}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold shadow-lg flex items-center gap-2 whitespace-nowrap"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

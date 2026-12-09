@@ -1,0 +1,362 @@
+import React, { useRef, useState } from 'react';
+import {
+  Download,
+  FileSpreadsheet,
+  Lock,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Sun,
+  Upload,
+} from 'lucide-react';
+import { AppPreferences, FinanceState } from '../types/finance';
+import { ConfirmModal } from './ConfirmModal';
+
+interface PreferencesSecurityViewProps {
+  state: FinanceState;
+  onUpdatePreferences: (prefs: AppPreferences) => void;
+  onRestoreJson: (nextState: FinanceState) => void;
+  onResetEmpty: () => void;
+  onLoadDemo: () => void;
+}
+
+export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = ({
+  state,
+  onUpdatePreferences,
+  onRestoreJson,
+  onResetEmpty,
+  onLoadDemo,
+}) => {
+  const { preferences } = state;
+  const [userName, setUserName] = useState(preferences.userName);
+  const [newPin, setNewPin] = useState(preferences.pinCode);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmMode, setConfirmMode] = useState<'empty' | 'demo' | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedPin = newPin.replace(/\D/g, '').slice(0, 6);
+    if (preferences.pinEnabled && cleanedPin.length < 4) {
+      setNotice('PIN kunci aplikasi minimal 4 digit angka.');
+      return;
+    }
+    onUpdatePreferences({
+      ...preferences,
+      userName: userName.trim() || preferences.userName,
+      pinCode: cleanedPin.length >= 4 ? cleanedPin : preferences.pinCode,
+    });
+    setNotice('Preferensi profil & keamanan disimpan.');
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `finalsialquu-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setNotice('File cadangan JSON berhasil diunduh.');
+  };
+
+  const handleExportCsv = () => {
+    const headers = ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'Kategori', 'Dompet', 'Tujuan', 'Nominal', 'Catatan'];
+    const rows = state.transactions.map((tx) => {
+      const cat = state.categories.find((c) => c.id === tx.categoryId)?.name || tx.categoryId;
+      const wal = state.wallets.find((w) => w.id === tx.walletId)?.name || tx.walletId;
+      const toWal = tx.toWalletId
+        ? state.wallets.find((w) => w.id === tx.toWalletId)?.name || tx.toWalletId
+        : '';
+      return [
+        tx.id,
+        tx.date,
+        tx.time,
+        tx.type,
+        `"${(tx.title || '').replace(/"/g, '""')}"`,
+        `"${(tx.paymentMethod || '').replace(/"/g, '""')}"`,
+        `"${cat.replace(/"/g, '""')}"`,
+        `"${wal.replace(/"/g, '""')}"`,
+        `"${toWal.replace(/"/g, '""')}"`,
+        tx.amount,
+        `"${(tx.note || '').replace(/"/g, '""')}"`,
+      ].join(',');
+    });
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `finalsialquu-transaksi-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setNotice('File CSV transaksi berhasil diekspor.');
+  };
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as FinanceState;
+      if (!Array.isArray(parsed.wallets) || !Array.isArray(parsed.transactions)) {
+        setNotice('Format file JSON tidak valid.');
+        return;
+      }
+      onRestoreJson(parsed);
+      setNotice('Data berhasil dipulihkan dari file backup JSON.');
+    } catch {
+      setNotice('Gagal membaca file JSON.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+          Pengaturan & PIN
+        </h1>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          Atur PIN kunci aplikasi, tanggal awal bulan, tampilan layar, dan cadangan data
+        </p>
+      </div>
+
+      {notice && (
+        <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs font-medium text-blue-800 dark:text-blue-300">
+          {notice}
+        </div>
+      )}
+
+      {/* Profile, Payday & PIN */}
+      <form
+        onSubmit={handleSaveProfile}
+        className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4"
+      >
+        <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+          Profil, Tanggal Awal Bulan & PIN
+        </h2>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+              Nama Pengguna
+            </label>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+              Tanggal Awal Hitung Bulanan (Gajian)
+            </label>
+            <select
+              value={preferences.paydayStartDay}
+              onChange={(e) =>
+                onUpdatePreferences({
+                  ...preferences,
+                  paydayStartDay: Number(e.target.value),
+                })
+              }
+              className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
+            >
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                <option key={d} value={d}>
+                  Tanggal {d} setiap bulan
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <div>
+                <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                  Kunci Aplikasi dengan PIN
+                </p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Minta PIN setiap kali aplikasi dibuka
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const cleanedPin = newPin.replace(/\D/g, '').slice(0, 6);
+                if (!preferences.pinEnabled && cleanedPin.length < 4) {
+                  setNotice('Isi kode PIN 4–6 digit terlebih dahulu sebelum mengaktifkan kunci aplikasi.');
+                  return;
+                }
+                onUpdatePreferences({
+                  ...preferences,
+                  pinEnabled: !preferences.pinEnabled,
+                  pinCode: cleanedPin.length >= 4 ? cleanedPin : preferences.pinCode,
+                });
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                preferences.pinEnabled
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              {preferences.pinEnabled ? 'Aktif' : 'Nonaktif'}
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+              Kode PIN (4–6 Digit)
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+              className="w-full max-w-xs h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-mono tracking-widest"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+        >
+          Simpan Perubahan
+        </button>
+      </form>
+
+      {/* Theme */}
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
+        <div>
+          <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+            Tema Tampilan (Default Mengikuti Sistem HP)
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Mode Sistem otomatis menyesuaikan tema gelap atau terang pada perangkat Anda.
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-2 max-w-md">
+          {([
+            { id: 'system', label: 'Sistem HP', Icon: Monitor },
+            { id: 'light', label: 'Terang', Icon: Sun },
+            { id: 'dark', label: 'Gelap', Icon: Moon },
+          ] as const).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onUpdatePreferences({ ...preferences, theme: id })}
+              className={`h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                preferences.theme === id
+                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400'
+                  : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Backup & Reset */}
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
+        <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+          Simpan Cadangan & Kelola Data
+        </h2>
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4 text-blue-600" />
+            Simpan File Cadangan
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+          >
+            <Upload className="w-4 h-4 text-blue-600" />
+            Kembalikan dari File
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json"
+            onChange={handleImportJson}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            Unduh Excel (CSV)
+          </button>
+        </div>
+
+        <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => setConfirmMode('empty')}
+            className="px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Hapus Semua Catatan
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmMode('demo')}
+            className="px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold"
+          >
+            Isi Contoh Data
+          </button>
+        </div>
+      </section>
+
+      <ConfirmModal
+        open={confirmMode !== null}
+        title={
+          confirmMode === 'empty'
+            ? 'Hapus Semua Catatan?'
+            : 'Isi Contoh Data?'
+        }
+        description={
+          confirmMode === 'empty'
+            ? 'Semua catatan pemasukan, pengeluaran, target tabungan, dan utang akan dikosongkan ke Rp 0.'
+            : 'Data saat ini akan diganti sementara dengan contoh transaksi supaya Anda bisa melihat contoh tampilan grafik.'
+        }
+        confirmLabel={confirmMode === 'empty' ? 'Ya, Hapus Semua' : 'Muat Contoh'}
+        destructive={confirmMode === 'empty'}
+        onCancel={() => setConfirmMode(null)}
+        onConfirm={() => {
+          if (confirmMode === 'empty') onResetEmpty();
+          if (confirmMode === 'demo') onLoadDemo();
+          setConfirmMode(null);
+          setNotice(
+            confirmMode === 'empty'
+              ? 'Semua catatan berhasil dikosongkan.'
+              : 'Contoh data berhasil dimuat.'
+          );
+        }}
+      />
+    </div>
+  );
+};

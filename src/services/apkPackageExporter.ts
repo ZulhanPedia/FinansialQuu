@@ -1,0 +1,626 @@
+import JSZip from 'jszip';
+import { FINANSIALKU_APPS_SCRIPT } from './appsScriptCode';
+
+export const FINALSIALQUU_PACKAGE_ID = 'com.zulhanpedia.finansialquu';
+export const FINALSIALQUU_APP_NAME = 'FinalsialQuu';
+
+export const CAPACITOR_CONFIG = `import type { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
+  appId: 'com.zulhanpedia.finansialquu',
+  appName: 'FinalsialQuu',
+  webDir: 'dist',
+  server: {
+    androidScheme: 'https'
+  }
+};
+
+export default config;
+`;
+
+export const PORTABLE_PACKAGE_JSON = `{
+  "name": "finalsialquu",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "jszip": "^3.10.2",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "tesseract.js": "^7.0.0",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
+`;
+
+export const PORTABLE_VITE_CONFIG = `import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import fs from 'fs';
+import path from 'path';
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+      manifest: {
+        id: '/',
+        name: 'FinalsialQuu — Catatan Keuangan & Tabungan',
+        short_name: 'FinalsialQuu',
+        description: 'Aplikasi pencatat keuangan pribadi, scan struk offline, dan sinkronisasi Google Spreadsheet di perangkat Anda.',
+        theme_color: '#2563EB',
+        background_color: '#ECEEF1',
+        display: 'standalone',
+        start_url: '/',
+        scope: '/',
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ]
+      },
+      workbox: {
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
+      }
+    }),
+    {
+      name: 'copy-unbundled-src-assets',
+      apply: 'build',
+      closeBundle(error) {
+        if (error) return;
+        const distDir = path.resolve(__dirname, 'dist');
+        const srcAssets = path.resolve(__dirname, 'src/assets');
+        const distAssets = path.resolve(distDir, 'src/assets');
+        if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
+          fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+        }
+      }
+    }
+  ],
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, '.')
+    }
+  }
+});
+`;
+
+export const SETUP_ANDROID_APK_SCRIPT = `import fs from 'fs';
+import path from 'path';
+
+const PKG_PATH = 'com/zulhanpedia/finansialquu';
+const androidRoot = path.resolve('android');
+const mainJavaDir = path.join(androidRoot, 'app/src/main/java', PKG_PATH);
+const manifestPath = path.join(androidRoot, 'app/src/main/AndroidManifest.xml');
+const filePathsXml = path.join(androidRoot, 'app/src/main/res/xml/file_paths.xml');
+const variablesGradlePath = path.join(androidRoot, 'variables.gradle');
+const appGradlePath = path.join(androidRoot, 'app/build.gradle');
+const mainActivityPath = path.join(mainJavaDir, 'MainActivity.java');
+const pluginPath = path.join(mainJavaDir, 'ApkInstallerPlugin.java');
+
+// 1. Add REQUEST_INSTALL_PACKAGES permission in AndroidManifest.xml
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  if (!manifest.includes('REQUEST_INSTALL_PACKAGES')) {
+    manifest = manifest.replace(
+      '<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.INTERNET" />\\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
+    );
+    fs.writeFileSync(manifestPath, manifest, 'utf8');
+  }
+}
+
+// 2. Ensure FileProvider paths include cache-path for APK update downloads
+if (fs.existsSync(path.dirname(filePathsXml))) {
+  const xmlContent = \`<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <cache-path name="apk_updates" path="." />
+    <files-path name="apk_files" path="." />
+    <external-cache-path name="ext_apk_updates" path="." />
+</paths>
+\`;
+  fs.writeFileSync(filePathsXml, xmlContent, 'utf8');
+}
+
+// 3. Inject native ApkInstallerPlugin for in-app APK update download & install
+fs.mkdirSync(mainJavaDir, { recursive: true });
+const pluginJava = \`package com.zulhanpedia.finansialquu;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@CapacitorPlugin(name = "ApkInstaller")
+public class ApkInstallerPlugin extends Plugin {
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @PluginMethod
+    public void downloadAndInstall(PluginCall call) {
+        String apkUrl = call.getString("url");
+        String fileName = call.getString("fileName", "FinalsialQuu-update.apk");
+        if (apkUrl == null || apkUrl.trim().isEmpty()) {
+            call.reject("URL file APK tidak valid.");
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getContext().getPackageManager().canRequestPackageInstalls()) {
+            Intent permIntent = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(permIntent);
+
+            JSObject res = new JSObject();
+            res.put("launched", false);
+            res.put("needsPermission", true);
+            res.put("message", "Aktifkan izin Sumber Tidak Dikenal untuk FinalsialQuu, lalu tekan Install lagi.");
+            call.resolve(res);
+            return;
+        }
+
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = apkUrl;
+                int redirects = 0;
+                while (redirects < 6) {
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307
+                            || code == 308) {
+                        String nextLoc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (nextLoc == null) break;
+                        currentUrl = nextLoc;
+                        redirects++;
+                    } else {
+                        break;
+                    }
+                }
+
+                if (conn == null || conn.getResponseCode() >= 400) {
+                    call.reject("Gagal mengunduh APK dari GitHub (HTTP " + (conn != null ? conn.getResponseCode() : 0) + ").");
+                    return;
+                }
+
+                long totalBytes = conn.getContentLengthLong();
+                File outFile = new File(getContext().getCacheDir(), fileName);
+                try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    long downloaded = 0;
+                    int read;
+                    int lastPct = -1;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        downloaded += read;
+                        if (totalBytes > 0) {
+                            int pct = (int) ((downloaded * 100L) / totalBytes);
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                JSObject evt = new JSObject();
+                                evt.put("progress", pct);
+                                notifyListeners("downloadProgress", evt);
+                            }
+                        }
+                    }
+                }
+
+                Uri apkUri = FileProvider.getUriForFile(
+                    getContext(),
+                    getContext().getPackageName() + ".fileprovider",
+                    outFile
+                );
+
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(installIntent);
+
+                JSObject res = new JSObject();
+                res.put("launched", true);
+                res.put("message", "File APK selesai diunduh. Lanjutkan konfirmasi pemasangan di layar Android Anda.");
+                call.resolve(res);
+            } catch (Exception ex) {
+                call.reject("Gagal mengunduh/memasang APK: " + ex.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+}
+\`;
+fs.writeFileSync(pluginPath, pluginJava, 'utf8');
+
+// 4. Register ApkInstallerPlugin in MainActivity.java
+if (fs.existsSync(mainActivityPath)) {
+  let act = fs.readFileSync(mainActivityPath, 'utf8');
+  if (!act.includes('ApkInstallerPlugin')) {
+    if (!act.includes('android.os.Bundle')) {
+      act = act.replace(
+        'import com.getcapacitor.BridgeActivity;',
+        'import android.os.Bundle;\\nimport com.getcapacitor.BridgeActivity;'
+      );
+    }
+    act = act.replace(
+      'public class MainActivity extends BridgeActivity {}',
+      \`public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ApkInstallerPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}\`
+    );
+    if (!act.includes('registerPlugin(ApkInstallerPlugin.class)')) {
+      act = act.replace(
+        'super.onCreate(savedInstanceState);',
+        'registerPlugin(ApkInstallerPlugin.class);\\n        super.onCreate(savedInstanceState);'
+      );
+    }
+    fs.writeFileSync(mainActivityPath, act, 'utf8');
+  }
+}
+
+// 5. Enforce Android 10+ (minSdkVersion 29), targetSdk 35, versionCode/versionName, and release signing
+if (fs.existsSync(variablesGradlePath)) {
+  let vars = fs.readFileSync(variablesGradlePath, 'utf8');
+  vars = vars.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 29');
+  vars = vars.replace(/compileSdkVersion\s*=\s*\d+/, 'compileSdkVersion = 35');
+  vars = vars.replace(/targetSdkVersion\s*=\s*\d+/, 'targetSdkVersion = 35');
+  fs.writeFileSync(variablesGradlePath, vars, 'utf8');
+}
+
+const vCode = process.env.APP_VERSION_CODE;
+const vName = process.env.APP_VERSION_NAME;
+if (fs.existsSync(appGradlePath)) {
+  let gradle = fs.readFileSync(appGradlePath, 'utf8');
+  if (vCode) {
+    gradle = gradle.replace(/versionCode\s+\d+/, \`versionCode \${vCode}\`);
+  }
+  if (vName) {
+    gradle = gradle.replace(/versionName\s+"[^"]+"/, \`versionName "\${vName}"\`);
+  }
+  gradle = gradle.replace(/minSdkVersion\s+(?:rootProject\.ext\.minSdkVersion|\d+)/, 'minSdkVersion 29');
+  gradle = gradle.replace(/targetSdkVersion\s+(?:rootProject\.ext\.targetSdkVersion|\d+)/, 'targetSdkVersion 35');
+
+  if (!gradle.includes('key.properties')) {
+    const signingBlock = \`
+def keystorePropertiesFile = rootProject.file("key.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+android {
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+            }
+        }
+    }
+\`;
+    gradle = gradle.replace('android {', signingBlock);
+    gradle = gradle.replace(
+      /buildTypes\s*\{\s*release\s*\{/,
+      \`buildTypes {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }\`
+    );
+  }
+  fs.writeFileSync(appGradlePath, gradle, 'utf8');
+}
+
+console.log('Android 10+ (minSdk 29) APK installer setup complete for com.zulhanpedia.finansialquu');
+`;
+
+export const GITHUB_WORKFLOW_APK = `name: Build FinalsialQuu APK & Sequential Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source (full history for logs)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Hitung Nomor Rilis Berurutan & Siapkan Log Perubahan
+        id: meta
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          RELEASE_JSON=\$(curl -s -H "Authorization: Bearer \${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/\${{ github.repository }}/releases?per_page=100" || echo "[]")
+          SEQ_NUM=\$(node -e '
+            const raw = process.argv[1] || "[]";
+            let list = [];
+            try { list = JSON.parse(raw); } catch {}
+            if (!Array.isArray(list)) list = [];
+            let maxSeq = 0;
+            for (const r of list) {
+              const m = String(r.name || "").match(/#(\\d+)/);
+              if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+            }
+            const nextSeq = Math.max(maxSeq + 1, list.length + 1);
+            console.log(nextSeq);
+          ' "\$RELEASE_JSON")
+
+          if [[ "\$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="\${GITHUB_REF_NAME}"
+            VERSION="\${TAG#v}"
+          else
+            VERSION="1.0.\${SEQ_NUM}"
+            TAG="v\${VERSION}"
+          fi
+
+          # Sinkronkan versi di package.json & src/data/defaultData.ts agar aplikasi tahu versi terbarunya
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = v;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\\n");
+            const defPath = "src/data/defaultData.ts";
+            if (fs.existsSync(defPath)) {
+              let content = fs.readFileSync(defPath, "utf8");
+              content = content.replace(/export const APP_VERSION = \x27[^\x27]+\x27;/, \`export const APP_VERSION = \x27\${v}\x27;\`);
+              fs.writeFileSync(defPath, content);
+            }
+          ' "\$VERSION"
+
+          PREV_TAG=\$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -n "\$PREV_TAG" ]; then
+            COMMIT_LOGS=\$(git log "\${PREV_TAG}..HEAD" --pretty=format:"- %s (%h)" -n 20)
+          else
+            COMMIT_LOGS=\$(git log --pretty=format:"- %s (%h)" -n 15)
+          fi
+          if [ -z "\$COMMIT_LOGS" ]; then
+            COMMIT_LOGS="- Build otomatis rilis berurutan #\${SEQ_NUM}"
+          fi
+
+          APK_NAME="FinalsialQuu-#\${SEQ_NUM}-v\${VERSION}.apk"
+          RELEASE_NAME="FinalsialQuu #\${SEQ_NUM} — v\${VERSION}"
+
+          {
+            echo "### \${RELEASE_NAME}"
+            echo ""
+            echo "- **Package ID**: \`com.zulhanpedia.finansialquu\`"
+            echo "- **Build Berurutan**: #\${SEQ_NUM}"
+            echo "- **Versi**: \`v\${VERSION}\`"
+            echo "- **Tanggal Build**: \$(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo ""
+            echo "#### Log Perubahan:"
+            echo "\${COMMIT_LOGS}"
+            echo ""
+            echo "Unduh file \`.apk\` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update & Kit APK** di dalam aplikasi FinalsialQuu."
+          } > RELEASE_BODY.md
+
+          echo "seq=\${SEQ_NUM}" >> \$GITHUB_OUTPUT
+          echo "version=\${VERSION}" >> \$GITHUB_OUTPUT
+          echo "tag=\${TAG}" >> \$GITHUB_OUTPUT
+          echo "apk_name=\${APK_NAME}" >> \$GITHUB_OUTPUT
+          echo "release_name=\${RELEASE_NAME}" >> \$GITHUB_OUTPUT
+
+      - name: Install dependencies & build web
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup Capacitor Android 10+ (minSdk 29) & Native APK Installer
+        env:
+          APP_VERSION_CODE: \${{ steps.meta.outputs.seq }}
+          APP_VERSION_NAME: \${{ steps.meta.outputs.version }}
+        run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          node scripts/setup-android-apk.mjs
+          npx cap sync android
+
+      - name: Konfigurasi Release Keystore Permanen (Agar Update Tanpa Hapus Data)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: \${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "\$KEYSTORE_BASE64" ]; then
+            echo "\$KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=\${KEYSTORE_PASSWORD}
+          keyPassword=\${KEY_PASSWORD}
+          keyAlias=\${KEY_ALIAS}
+          storeFile=release-keystore.jks
+          EOF
+            echo "has_keystore=true" >> \$GITHUB_OUTPUT
+            echo "Release keystore permanen aktif. APK dapat menimpa versi lama tanpa hapus data."
+          else
+            echo "has_keystore=false" >> \$GITHUB_OUTPUT
+            echo "::warning::Secret KEYSTORE_BASE64 belum disetel! Build memakai debug keystore sementara."
+          fi
+
+      - name: Build APK (Android 10+)
+        working-directory: android
+        run: |
+          chmod +x gradlew || true
+          if [ "\${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            ./gradlew assembleRelease
+          else
+            ./gradlew assembleDebug
+          fi
+
+      - name: Salin APK Hasil Build
+        run: |
+          mkdir -p release_output
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "release_output/\${{ steps.meta.outputs.apk_name }}"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "release_output/\${{ steps.meta.outputs.apk_name }}"
+          fi
+
+      - name: Terbitkan ke GitHub Releases (Nama Berurutan + Log)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: \${{ steps.meta.outputs.tag }}
+          name: \${{ steps.meta.outputs.release_name }}
+          body_path: RELEASE_BODY.md
+          make_latest: 'true'
+          files: release_output/\${{ steps.meta.outputs.apk_name }}
+`;
+
+export const TERMUX_GUIDE = `# Panduan Build APK FinalsialQuu (Android 10+ / minSdk 29)
+
+- **Package ID**: \`com.zulhanpedia.finansialquu\`
+- **Target Repositori**: \`https://github.com/ZulhanPedia/FinansialQuu\`
+- **Minimum Android**: Android 10 (API 29) ke atas
+
+## 1. Persiapan Keystore Permanen (PENTING agar Update Tidak Hapus Data!)
+Agar setiap rilis APK baru bisa langsung menimpa aplikasi lama di HP **tanpa uninstall** dan **tanpa menghapus catatan keuangan**:
+
+\`\`\`bash
+keytool -genkey -v -keystore release-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias finansialquu
+base64 -w 0 release-keystore.jks > keystore_base64.txt
+\`\`\`
+
+Lalu buka **GitHub Repo → Settings → Secrets and variables → Actions** pada \`ZulhanPedia/FinansialQuu\` dan tambahkan 4 secret berikut:
+1. \`KEYSTORE_BASE64\` (isi dari \`keystore_base64.txt\`)
+2. \`KEYSTORE_PASSWORD\`
+3. \`KEY_ALIAS\` (\`finansialquu\`)
+4. \`KEY_PASSWORD\`
+
+## 2. Ekstrak ZIP & Push ke GitHub
+\`\`\`bash
+mkdir -p ~/finalsialquu && cd ~/finalsialquu
+unzip ~/downloads/FinalsialQuu-Termux-GitHub-APK.zip
+git init
+git add .
+git commit -m "Rilis FinalsialQuu Android 10+"
+git branch -M main
+git remote add origin https://github.com/ZulhanPedia/FinansialQuu.git
+git push -u origin main
+\`\`\`
+
+## 3. Auto-Update di Dalam Aplikasi + Log Pembaruan
+Setiap kali \`git push\` ke \`main\`:
+- GitHub Actions otomatis menaikkan \`versionCode\`, menamai rilis berurutan (**\`FinalsialQuu #1 — v1.0.1\`**, **\`#2 — v1.0.2\`**, dst.), menulis log perubahan, dan melampirkan file \`.apk\` (Android 10+).
+- Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di \`ZulhanPedia/FinansialQuu\`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.
+`;
+
+export async function downloadTermuxGitHubBundle(): Promise<void> {
+  // Prefer full runnable project ZIP generated by Express /api/project-zip
+  try {
+    const res = await fetch('/api/project-zip');
+    if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('zip') || contentType.includes('octet-stream')) {
+        const blob = await res.blob();
+        if (blob.size > 1024) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'FinalsialQuu-Termux-GitHub-APK.zip';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          return;
+        }
+      }
+    }
+  } catch {
+    // Fall back to offline client-side kit zip if running outside server (e.g., native APK)
+  }
+
+  const zip = new JSZip();
+  zip.file('Code.gs', FINANSIALKU_APPS_SCRIPT);
+  zip.file('capacitor.config.ts', CAPACITOR_CONFIG);
+  zip.file('scripts/setup-android-apk.mjs', SETUP_ANDROID_APK_SCRIPT);
+  zip.file('.github/workflows/build-apk.yml', GITHUB_WORKFLOW_APK);
+  zip.file('TERMUX_GITHUB_GUIDE.md', TERMUX_GUIDE);
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'FinalsialQuu-APK-Kit.zip';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="fqBg" x1="40" y1="32" x2="472" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="fqAccent" x1="160" y1="150" x2="360" y2="370" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#fqBg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="8"/>
+  <!-- Stylized Finder-Ledger Wallet + Ascending Chart Mark -->
+  <rect x="108" y="132" width="296" height="248" rx="44" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6"/>
+  <path d="M108 188C108 157.072 133.072 132 164 132H348C378.928 132 404 157.072 404 188V204H108V188Z" fill="#FFFFFF" fill-opacity="0.2"/>
+  <circle cx="150" cy="168" r="9" fill="#FF5F57"/>
+  <circle cx="178" cy="168" r="9" fill="#FEBC2E"/>
+  <circle cx="206" cy="168" r="9" fill="#28C840"/>
+  <!-- Ascending Growth Bars + Check Spark -->
+  <rect x="156" y="282" width="38" height="58" rx="12" fill="#FFFFFF" fill-opacity="0.72"/>
+  <rect x="214" y="250" width="38" height="90" rx="12" fill="#FFFFFF" fill-opacity="0.9"/>
+  <rect x="272" y="218" width="38" height="122" rx="12" fill="url(#fqAccent)"/>
+  <circle cx="352" cy="240" r="24" fill="url(#fqAccent)"/>
+  <path d="M342 240L349 247L363 233" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

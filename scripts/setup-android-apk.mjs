@@ -253,4 +253,55 @@ android {
   fs.writeFileSync(appGradlePath, gradle, 'utf8');
 }
 
-console.log('Android 10+ (minSdk 29) APK installer setup complete for com.zulhanpedia.finansialquu');
+// 6. Sync unified FinansialQuu Wallet+Coin launcher icon into Android mipmap-* & adaptive icon XML
+const resDir = path.join(androidRoot, 'app/src/main/res');
+const icon192 = path.resolve('public/pwa-192x192.png');
+const icon512 = path.resolve('public/pwa-512x512.png');
+const iconMaskable = path.resolve('public/pwa-maskable-512x512.png');
+const mipmapBuckets = [
+  { dir: 'mipmap-mdpi', src: icon192 },
+  { dir: 'mipmap-hdpi', src: icon192 },
+  { dir: 'mipmap-xhdpi', src: icon512 },
+  { dir: 'mipmap-xxhdpi', src: icon512 },
+  { dir: 'mipmap-xxxhdpi', src: icon512 },
+];
+
+for (const bucket of mipmapBuckets) {
+  const targetDir = path.join(resDir, bucket.dir);
+  fs.mkdirSync(targetDir, { recursive: true });
+  if (fs.existsSync(bucket.src)) {
+    fs.copyFileSync(bucket.src, path.join(targetDir, 'ic_launcher.png'));
+    fs.copyFileSync(bucket.src, path.join(targetDir, 'ic_launcher_round.png'));
+  }
+  if (fs.existsSync(iconMaskable)) {
+    fs.copyFileSync(iconMaskable, path.join(targetDir, 'ic_launcher_foreground.png'));
+  }
+}
+
+const valuesDir = path.join(resDir, 'values');
+fs.mkdirSync(valuesDir, { recursive: true });
+fs.writeFileSync(
+  path.join(valuesDir, 'ic_launcher_background.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    '    <color name="ic_launcher_background">#1E3A8A</color>',
+    '</resources>',
+  ].join('\n') + '\n',
+  'utf8'
+);
+
+const anyDpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+fs.mkdirSync(anyDpiDir, { recursive: true });
+const adaptiveXml =
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">',
+    '    <background android:drawable="@color/ic_launcher_background"/>',
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>',
+    '</adaptive-icon>',
+  ].join('\n') + '\n';
+fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+
+console.log('Android 10+ (minSdk 29) APK installer & icon setup complete for com.zulhanpedia.finansialquu');

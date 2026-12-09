@@ -59,7 +59,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
   onDeleteWallet,
 }) => {
   const [showAdd, setShowAdd] = useState(false);
-  const [showInitialModal, setShowInitialModal] = useState(false);
   const [singleInitialTarget, setSingleInitialTarget] = useState<Wallet | null>(null);
   const [singleInitialAmount, setSingleInitialAmount] = useState('0');
   const [adjustTarget, setAdjustTarget] = useState<Wallet | null>(null);
@@ -73,12 +72,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
   const [excludeFromSpendable, setExcludeFromSpendable] = useState(false);
   const [color, setColor] = useState('#2563EB');
   const [note, setNote] = useState('');
-
-  // Bulk initial balances state
-  const [bulkBalances, setBulkBalances] = useState<Record<string, string>>({});
-  const [pendingNewWallets, setPendingNewWallets] = useState<
-    { tempId: string; name: string; type: WalletType; color: string; note: string; initialBalance: string }[]
-  >([]);
 
   const totalAll = wallets.reduce((s, w) => s + computeWalletBalance(w, transactions), 0);
   const totalSpendable = wallets
@@ -108,52 +101,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
     }
     return map;
   }, [wallets, transactions]);
-
-  const openBulkInitialModal = () => {
-    const map: Record<string, string> = {};
-    for (const w of wallets) {
-      map[w.id] = String(w.initialBalance || 0);
-    }
-    setBulkBalances(map);
-    setPendingNewWallets([]);
-    setShowInitialModal(true);
-  };
-
-  const handleAddPresetToBulk = (preset: (typeof WALLET_PRESETS)[number]) => {
-    const alreadyExists =
-      wallets.some((w) => w.name.toLowerCase() === preset.name.toLowerCase()) ||
-      pendingNewWallets.some((w) => w.name.toLowerCase() === preset.name.toLowerCase());
-    if (alreadyExists) return;
-    setPendingNewWallets((prev) => [
-      ...prev,
-      {
-        tempId: `tmp_${preset.name}_${Date.now()}`,
-        name: preset.name,
-        type: preset.type,
-        color: preset.color,
-        note: preset.note,
-        initialBalance: '0',
-      },
-    ]);
-  };
-
-  const handleSaveBulkInitial = (e: React.FormEvent) => {
-    e.preventDefault();
-    const updates = wallets.map((w) => ({
-      id: w.id,
-      initialBalance: parseInt((bulkBalances[w.id] || '0').replace(/\D/g, ''), 10) || 0,
-    }));
-    const newOnes: Omit<Wallet, 'id'>[] = pendingNewWallets.map((nw) => ({
-      name: nw.name,
-      type: nw.type,
-      initialBalance: parseInt(nw.initialBalance.replace(/\D/g, ''), 10) || 0,
-      excludeFromSpendable: false,
-      color: nw.color,
-      note: nw.note,
-    }));
-    onSaveInitialBalances(updates, newOnes);
-    setShowInitialModal(false);
-  };
 
   const handleSaveSingleInitial = (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,12 +137,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
     setActualAmount('');
   };
 
-  const availablePresetsInBulk = WALLET_PRESETS.filter(
-    (p) =>
-      !wallets.some((w) => w.name.toLowerCase() === p.name.toLowerCase()) &&
-      !pendingNewWallets.some((nw) => nw.name.toLowerCase() === p.name.toLowerCase())
-  );
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,14 +152,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={openBulkInitialModal}
-            className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Coins className="w-4 h-4" />
-            Atur Saldo Awal
-          </button>
-          <button
-            type="button"
             onClick={() => setShowAdd(true)}
             className="px-3.5 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
@@ -232,7 +165,7 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
       <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-3.5 flex items-start gap-2.5 text-xs text-blue-900 dark:text-blue-200">
         <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          Setiap dompet atau rekening (contoh: <strong>GoPay</strong>, <strong>SeaBank</strong>, <strong>BRI</strong>, dan <strong>Tunai</strong>) otomatis <strong>berkurang</strong> saat Anda catat pengeluaran dari dompet itu, dan <strong>bertambah</strong> saat Anda catat pemasukan. Tekan <strong>Atur Saldo Awal</strong> untuk mengisi saldo awal masing-masing.
+          Setiap dompet atau rekening (contoh: <strong>GoPay</strong>, <strong>SeaBank</strong>, <strong>BRI</strong>, dan <strong>Tunai</strong>) otomatis <strong>berkurang</strong> saat Anda catat pengeluaran, dan <strong>bertambah</strong> saat Anda catat pemasukan. Tekan <strong>Tambah Dompet</strong> untuk menambah rekening baru beserta saldo awalnya, atau <strong>Ubah Saldo Awal</strong> di kartu dompet yang sudah ada.
         </p>
       </div>
 
@@ -356,133 +289,6 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {/* Bulk Initial Balances Modal */}
-      {showInitialModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <form
-            onSubmit={handleSaveBulkInitial}
-            className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl max-h-[88vh] flex flex-col"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                  Atur Saldo Awal Dompet & Rekening
-                </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Isi saldo awal masing-masing rekening atau e-wallet Anda (contoh: GoPay 100000, SeaBank 4000000).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowInitialModal(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto space-y-3 pr-1 flex-1">
-              {wallets.map((w) => (
-                <div
-                  key={w.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-700/70"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                      {w.name}
-                    </p>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {WALLET_TYPE_LABELS[w.type]}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs font-semibold text-zinc-500">Rp</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={bulkBalances[w.id] ?? '0'}
-                      onChange={(e) =>
-                        setBulkBalances((prev) => ({
-                          ...prev,
-                          [w.id]: e.target.value.replace(/\D/g, ''),
-                        }))
-                      }
-                      aria-label={`Saldo awal ${w.name}`}
-                      className="w-36 h-10 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-bold text-right tabular-nums"
-                    />
-                  </div>
-                </div>
-              ))}
-
-              {pendingNewWallets.map((nw) => (
-                <div
-                  key={nw.tempId}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                      {nw.name}{' '}
-                      <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
-                        (Baru)
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {WALLET_TYPE_LABELS[nw.type]}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs font-semibold text-zinc-500">Rp</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={nw.initialBalance}
-                      onChange={(e) =>
-                        setPendingNewWallets((prev) =>
-                          prev.map((item) =>
-                            item.tempId === nw.tempId
-                              ? { ...item, initialBalance: e.target.value.replace(/\D/g, '') }
-                              : item
-                          )
-                        )
-                      }
-                      aria-label={`Saldo awal ${nw.name}`}
-                      className="w-36 h-10 px-3 rounded-xl border border-blue-300 dark:border-blue-800 bg-white dark:bg-zinc-900 text-sm font-bold text-right tabular-nums"
-                    />
-                  </div>
-                </div>
-              ))}
-
-              {availablePresetsInBulk.length > 0 && (
-                <div className="pt-2 space-y-2">
-                  <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
-                    Tambah Rekening / E-Wallet Cepat:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {availablePresetsInBulk.map((preset) => (
-                      <button
-                        key={preset.name}
-                        type="button"
-                        onClick={() => handleAddPresetToBulk(preset)}
-                        className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-blue-500 text-xs font-semibold text-zinc-700 dark:text-zinc-200"
-                      >
-                        + {preset.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shrink-0"
-            >
-              Simpan Semua Saldo Awal
-            </button>
-          </form>
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Lock, LogIn, ShieldCheck, Smartphone, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn, ShieldCheck, UserPlus } from 'lucide-react';
 import { AppLogo, FinderTrafficLights } from './AppLogo';
 
 interface LocalAccountRecord {
@@ -139,9 +139,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
         {/* Top-left macOS Finder window bar */}
         <div className="h-11 px-4 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07] bg-slate-50/80 dark:bg-white/[0.02]">
           <FinderTrafficLights />
-          <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
-            Lokal
-          </span>
         </div>
 
         <div className="p-6 space-y-5">
@@ -310,16 +307,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
           </form>
 
           {/* Local privacy note */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] p-3 flex items-start gap-2.5 text-left">
-            <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-            <div className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              <span className="font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                100% Penyimpanan Perangkat
-              </span>{' '}
-              — Akun, dompet, kategori, dan transaksi Anda disimpan secara lokal di HP/browser ini
-              dalam keadaan bersih tanpa data bawaan.
-            </div>
+          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] p-3 flex items-center gap-2.5 text-left">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+              Akun, dompet, kategori, dan transaksi Anda disimpan pada perangkat ini.
+            </p>
           </div>
         </div>
       </div>

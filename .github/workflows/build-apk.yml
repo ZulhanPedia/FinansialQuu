@@ -76,31 +76,29 @@ jobs:
 
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -n "$PREV_TAG" ]; then
-            COMMIT_LOGS=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s (%h)" -n 20)
+            COMMIT_LOGS=$(git log "${PREV_TAG}..HEAD" --pretty=format:"%s" -n 20)
           else
-            COMMIT_LOGS=$(git log --pretty=format:"- %s (%h)" -n 15)
-          fi
-          if [ -z "$COMMIT_LOGS" ]; then
-            COMMIT_LOGS="- Build otomatis rilis berurutan #${SEQ_NUM}"
+            COMMIT_LOGS=$(git log --pretty=format:"%s" -n 15)
           fi
 
           APK_NAME="FinansialQuu-#${SEQ_NUM}-v${VERSION}.apk"
           RELEASE_NAME="FinansialQuu #${SEQ_NUM} — v${VERSION}"
 
-          RELEASE_NAME="$RELEASE_NAME" SEQ_NUM="$SEQ_NUM" VERSION="$VERSION" COMMIT_LOGS="$COMMIT_LOGS" node -e '
+          RELEASE_NAME="$RELEASE_NAME" VERSION="$VERSION" COMMIT_LOGS="$COMMIT_LOGS" node -e '
             const fs = require("fs");
+            const rawLines = (process.env.COMMIT_LOGS || "").split(/\r?\n/);
+            const blocked = /package\s*id|com\.zulhanpedia|keystore|secret|token|workflow|capacitor|gradle|minsdk|\.ya?ml|\.jks|termux/i;
+            const cleanLines = rawLines
+              .map((l) => l.trim().replace(/\s*\([0-9a-f]{6,12}\)\s*$/i, ""))
+              .filter((l) => l && !blocked.test(l))
+              .map((l) => "• " + l);
+            const items = cleanLines.length > 0
+              ? cleanLines.join("\n")
+              : "• Peningkatan stabilitas, performa, dan tampilan aplikasi.";
             const body = [
-              "### " + process.env.RELEASE_NAME,
+              "Pembaruan FinansialQuu v" + process.env.VERSION,
               "",
-              "- **Package ID**: `com.zulhanpedia.finansialquu`",
-              "- **Build Berurutan**: #" + process.env.SEQ_NUM,
-              "- **Versi**: `v" + process.env.VERSION + "`",
-              "- **Tanggal Build**: " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
-              "",
-              "#### Log Perubahan:",
-              process.env.COMMIT_LOGS || "-",
-              "",
-              "Unduh file `.apk` di bawah atau klik **Periksa Update GitHub** langsung dari menu **Update Aplikasi** di dalam aplikasi FinansialQuu."
+              items
             ].join("\n") + "\n";
             fs.writeFileSync("RELEASE_BODY.md", body);
           '
@@ -112,6 +110,8 @@ jobs:
           echo "release_name=${RELEASE_NAME}" >> $GITHUB_OUTPUT
 
       - name: Install dependencies & build web
+        env:
+          VITE_BUILD_TARGET: apk
         run: |
           npm install
           npm run build

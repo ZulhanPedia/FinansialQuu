@@ -10,11 +10,12 @@ import {
   RefreshCw,
   Smartphone,
 } from 'lucide-react';
-import { downloadTermuxGitHubBundle } from '../services/apkPackageExporter';
 import {
   canInstallApkNatively,
   downloadAndInstallApk,
+  formatCleanReleaseNotes,
   isNewerVersion,
+  isPreviewWebEnvironment,
 } from '../services/githubUpdater';
 import { UpdateConfig, UpdateLogEntry } from '../types/finance';
 
@@ -101,10 +102,12 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
   };
 
   const handleDownloadZipKit = async () => {
+    if (!isPreviewWebEnvironment()) return;
     setZipLoading(true);
     setStatusMessage(null);
     setStatusError(null);
     try {
+      const { downloadTermuxGitHubBundle } = await import('../services/apkPackageExporter');
       await downloadTermuxGitHubBundle();
       setStatusMessage(
         'Paket lengkap FinansialQuu (.zip) berisi source code, Capacitor Android, workflow rilis berurutan GitHub Actions, & Code.gs berhasil diunduh.'
@@ -121,6 +124,7 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
     isNewerVersion(updateConfig.latestRelease.version, updateConfig.currentVersion);
 
   const nativeApkAvailable = canInstallApkNatively();
+  const showProjectZip = isPreviewWebEnvironment();
 
   return (
     <div className="space-y-5">
@@ -129,36 +133,40 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
           Update Aplikasi
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Cek versi terbaru dari GitHub, pasang pembaruan langsung di aplikasi, &amp; unduh file proyek (.zip)
+          {showProjectZip
+            ? 'Cek versi terbaru dari GitHub, pasang pembaruan langsung di aplikasi, & unduh file proyek (.zip)'
+            : 'Cek versi terbaru dan pasang pembaruan langsung dari dalam aplikasi'}
         </p>
       </div>
 
-      {/* Prominent Full Project + APK Kit ZIP Card */}
-      <section className="rounded-2xl bg-gradient-to-br from-blue-600 to-blue-800 text-white p-5 shadow-md space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1 max-w-xl">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-100">
-              <PackageCheck className="w-3.5 h-3.5" />
-              Untuk Android 10 ke atas
+      {/* Prominent Full Project + APK Kit ZIP Card (Preview Web Only) */}
+      {showProjectZip && (
+        <section className="rounded-2xl bg-gradient-to-br from-blue-600 to-blue-800 text-white p-5 shadow-md space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-xl">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-100">
+                <PackageCheck className="w-3.5 h-3.5" />
+                Untuk Android 10 ke atas
+              </div>
+              <h2 className="text-base font-bold">
+                Unduh Paket Lengkap Proyek & Pembuat APK (.zip)
+              </h2>
+              <p className="text-xs text-blue-100 leading-relaxed">
+                Berisi seluruh kode aplikasi siap upload ke GitHub untuk membuat file APK Android 10+ yang bisa di-update langsung tanpa menghapus data Anda.
+              </p>
             </div>
-            <h2 className="text-base font-bold">
-              Unduh Paket Lengkap Proyek & Pembuat APK (.zip)
-            </h2>
-            <p className="text-xs text-blue-100 leading-relaxed">
-              Berisi seluruh kode aplikasi siap upload ke GitHub untuk membuat file APK Android 10+ yang bisa di-update langsung tanpa menghapus data Anda.
-            </p>
+            <button
+              type="button"
+              onClick={handleDownloadZipKit}
+              disabled={zipLoading}
+              className="px-4 py-2.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-70 text-xs font-bold flex items-center gap-2 whitespace-nowrap shadow-xs shrink-0"
+            >
+              <FolderArchive className="w-4 h-4" />
+              {zipLoading ? 'Menyiapkan Zip...' : 'Unduh Paket ZIP Lengkap'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleDownloadZipKit}
-            disabled={zipLoading}
-            className="px-4 py-2.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-70 text-xs font-bold flex items-center gap-2 whitespace-nowrap shadow-xs shrink-0"
-          >
-            <FolderArchive className="w-4 h-4" />
-            {zipLoading ? 'Menyiapkan Zip...' : 'Unduh Paket ZIP Lengkap'}
-          </button>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Current Version & GitHub Repo */}
       <section className="rounded-2xl bg-white dark:bg-[#181B22] border border-black/[0.08] dark:border-white/[0.1] p-5 space-y-4">
@@ -301,11 +309,11 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
 
           <div className="space-y-1">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Catatan Rilis &amp; Log GitHub:
+              Catatan Rilis:
             </p>
-            <pre className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap font-sans leading-relaxed">
-              {updateConfig.latestRelease.body}
-            </pre>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+              {formatCleanReleaseNotes(updateConfig.latestRelease.body)}
+            </div>
           </div>
         </section>
       )}
@@ -352,7 +360,7 @@ export const AppUpdateView: React.FC<AppUpdateViewProps> = ({
                 </div>
                 {log.notes && (
                   <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                    {log.notes}
+                    {formatCleanReleaseNotes(log.notes, log.notes)}
                   </p>
                 )}
               </div>

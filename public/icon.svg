@@ -4,23 +4,40 @@
       <stop offset="0%" stop-color="#2563EB"/>
       <stop offset="100%" stop-color="#1E3A8A"/>
     </linearGradient>
-    <linearGradient id="fqAccent" x1="160" y1="150" x2="360" y2="370" gradientUnits="userSpaceOnUse">
+    <linearGradient id="fqBill" x1="150" y1="120" x2="330" y2="210" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="fqWallet" x1="110" y1="170" x2="380" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="fqCoin" x1="324" y1="118" x2="424" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
     </linearGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#fqBg)"/>
-  <rect x="24" y="24" width="464" height="464" rx="112" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="8"/>
-  <!-- Stylized Finder-Ledger Wallet + Ascending Chart Mark -->
-  <rect x="108" y="132" width="296" height="248" rx="44" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6"/>
-  <path d="M108 188C108 157.072 133.072 132 164 132H348C378.928 132 404 157.072 404 188V204H108V188Z" fill="#FFFFFF" fill-opacity="0.2"/>
-  <circle cx="150" cy="168" r="9" fill="#FF5F57"/>
-  <circle cx="178" cy="168" r="9" fill="#FEBC2E"/>
-  <circle cx="206" cy="168" r="9" fill="#28C840"/>
-  <!-- Ascending Growth Bars + Check Spark -->
-  <rect x="156" y="282" width="38" height="58" rx="12" fill="#FFFFFF" fill-opacity="0.72"/>
-  <rect x="214" y="250" width="38" height="90" rx="12" fill="#FFFFFF" fill-opacity="0.9"/>
-  <rect x="272" y="218" width="38" height="122" rx="12" fill="url(#fqAccent)"/>
-  <circle cx="352" cy="240" r="24" fill="url(#fqAccent)"/>
-  <path d="M342 240L349 247L363 233" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- App Background -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#fqBg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="8"/>
+
+  <!-- Banknote peeking out of wallet -->
+  <rect x="136" y="132" width="212" height="72" rx="22" fill="url(#fqBill)"/>
+  <rect x="156" y="150" width="64" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.45"/>
+
+  <!-- Main Wallet Body -->
+  <rect x="104" y="172" width="286" height="212" rx="44" fill="url(#fqWallet)"/>
+  <rect x="132" y="206" width="128" height="14" rx="7" fill="#2563EB" fill-opacity="0.18"/>
+  <rect x="132" y="232" width="84" height="12" rx="6" fill="#2563EB" fill-opacity="0.12"/>
+
+  <!-- Wallet Clasp Strap -->
+  <rect x="292" y="242" width="114" height="74" rx="26" fill="#1D4ED8"/>
+  <rect x="292" y="242" width="114" height="74" rx="26" stroke="#FFFFFF" stroke-width="6"/>
+  <circle cx="332" cy="279" r="14" fill="#FDE047"/>
+
+  <!-- Golden Coin -->
+  <circle cx="372" cy="166" r="56" fill="url(#fqCoin)" stroke="#1E3A8A" stroke-width="10"/>
+  <circle cx="372" cy="166" r="40" stroke="#FEF08A" stroke-width="5" stroke-opacity="0.85"/>
+  <path d="M372 142V190M358 156C358 149 364 145 372 145C380 145 385 149 385 155C385 161 380 164 372 166C364 168 358 171 358 177C358 183 364 187 372 187C380 187 386 183 386 177" stroke="#78350F" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

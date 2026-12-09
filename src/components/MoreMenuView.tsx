@@ -13,6 +13,7 @@ import {
   Target,
   Wallet,
 } from 'lucide-react';
+import { isPreviewWebEnvironment } from '../services/githubUpdater';
 import { MenuId } from '../types/finance';
 
 interface MoreMenuViewProps {
@@ -108,13 +109,15 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
         {
           id: 'app_update',
           label: 'Update Aplikasi',
-          subtitle: 'Cek versi terbaru, lihat catatan update & unduh paket APK',
+          subtitle: 'Cek versi terbaru, lihat catatan & pasang pembaruan',
           Icon: GitBranch,
           meta: hasUpdateAvailable ? 'Update tersedia' : `v${currentVersion}`,
         },
       ],
     },
   ];
+
+  const showZipCard = isPreviewWebEnvironment() && Boolean(onDownloadZip);
 
   return (
     <div className="space-y-5">
@@ -125,7 +128,7 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
         </p>
       </div>
 
-      {onDownloadZip && (
+      {showZipCard && onDownloadZip && (
         <div className="rounded-2xl bg-blue-50/90 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">

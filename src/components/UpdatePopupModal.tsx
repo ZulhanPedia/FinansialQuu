@@ -9,7 +9,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { canInstallApkNatively } from '../services/githubUpdater';
+import { canInstallApkNatively, formatCleanReleaseNotes } from '../services/githubUpdater';
 import { GitHubReleaseInfo } from '../types/finance';
 
 export type UpdatePopupState =
@@ -122,9 +122,11 @@ export const UpdatePopupModal: React.FC<UpdatePopupModalProps> = ({
                 {popup.mode === 'available' ? popup.release.name : popup.releaseTitle}
               </span>
             </div>
-            <pre className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap font-sans leading-relaxed max-h-56 overflow-y-auto">
-              {popup.mode === 'available' ? popup.release.body : popup.notes}
-            </pre>
+            <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-pre-line leading-relaxed max-h-56 overflow-y-auto">
+              {formatCleanReleaseNotes(
+                popup.mode === 'available' ? popup.release.body : popup.notes
+              )}
+            </div>
           </div>
 
           {/* Download Progress */}

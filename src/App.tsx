@@ -19,7 +19,6 @@ import {
   Target,
   Wallet as WalletIcon,
 } from 'lucide-react';
-import { downloadTermuxGitHubBundle } from './services/apkPackageExporter';
 import { FinderTrafficLights } from './components/AppLogo';
 import { AppUpdateView } from './components/AppUpdateView';
 import { AuthGateScreen } from './components/AuthGateScreen';
@@ -50,7 +49,9 @@ import {
 import {
   checkGitHubLatestRelease,
   downloadAndInstallApk,
+  formatCleanReleaseNotes,
   isNewerVersion,
+  isPreviewWebEnvironment,
 } from './services/githubUpdater';
 import { ParsedQuickCommand } from './services/quickCommandParser';
 import { pullFinanceSnapshot, pushFinanceSnapshot } from './services/syncService';
@@ -148,7 +149,7 @@ export function App() {
         if (prevInstalled && prevInstalled !== APP_VERSION) {
           const matchedNotes =
             parsed?.updateConfig?.latestRelease?.version === APP_VERSION
-              ? parsed.updateConfig.latestRelease.body
+              ? formatCleanReleaseNotes(parsed.updateConfig.latestRelease.body)
               : `Aplikasi berhasil diperbarui ke versi v${APP_VERSION} tanpa menghapus data lokal.`;
           return {
             mode: 'updated',
@@ -196,11 +197,16 @@ export function App() {
             parsed.updateConfig?.lastInstalledVersion ||
             parsed.updateConfig?.currentVersion ||
             APP_VERSION;
-          const prevLogs = Array.isArray(parsed.updateLogs) ? parsed.updateLogs : [];
+          const prevLogs = (Array.isArray(parsed.updateLogs) ? parsed.updateLogs : []).map(
+            (log) => ({
+              ...log,
+              notes: formatCleanReleaseNotes(log.notes, log.notes),
+            })
+          );
           const upgraded = prevInstalled !== APP_VERSION;
           const matchedNotes =
             parsed.updateConfig?.latestRelease?.version === APP_VERSION
-              ? parsed.updateConfig.latestRelease.body
+              ? formatCleanReleaseNotes(parsed.updateConfig.latestRelease.body)
               : `Aplikasi diperbarui ke v${APP_VERSION}.`;
 
           const upgradeLog: UpdateLogEntry[] = upgraded
@@ -235,6 +241,13 @@ export function App() {
             localStorage.setItem(DEFAULTS_SEEDED_KEY, '1');
           }
 
+          const sanitizedLatestRelease = parsed.updateConfig?.latestRelease
+            ? {
+                ...parsed.updateConfig.latestRelease,
+                body: formatCleanReleaseNotes(parsed.updateConfig.latestRelease.body),
+              }
+            : null;
+
           return {
             ...CLEAN_INITIAL_STATE,
             ...parsed,
@@ -245,6 +258,7 @@ export function App() {
             updateConfig: {
               ...CLEAN_INITIAL_STATE.updateConfig,
               ...(parsed.updateConfig || {}),
+              latestRelease: sanitizedLatestRelease,
               githubRepo: savedRepo || CLEAN_INITIAL_STATE.updateConfig.githubRepo,
               currentVersion: APP_VERSION,
               lastInstalledVersion: APP_VERSION,
@@ -1490,14 +1504,21 @@ export function App() {
               currentVersion={state.updateConfig.currentVersion}
               hasUpdateAvailable={hasUpdateAvailable}
               onNavigate={setActiveMenu}
-              onDownloadZip={async () => {
-                try {
-                  await downloadTermuxGitHubBundle();
-                  showToast('File ZIP proyek berhasil diunduh!');
-                } catch (err) {
-                  showToast(err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
-                }
-              }}
+              onDownloadZip={
+                isPreviewWebEnvironment()
+                  ? async () => {
+                      try {
+                        const { downloadTermuxGitHubBundle } = await import(
+                          './services/apkPackageExporter'
+                        );
+                        await downloadTermuxGitHubBundle();
+                        showToast('File ZIP proyek berhasil diunduh!');
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
+                      }
+                    }
+                  : undefined
+              }
             />
           )}
 

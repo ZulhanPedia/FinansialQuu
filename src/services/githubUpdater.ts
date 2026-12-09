@@ -29,12 +29,73 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return false;
 }
 
+export function isPreviewWebEnvironment(): boolean {
+  if (import.meta.env.VITE_BUILD_TARGET === 'apk') {
+    return false;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = window as unknown as CapacitorWindowBridge;
+  if (bridge?.Capacitor?.isNativePlatform?.()) {
+    return false;
+  }
+  const protocol = window.location?.protocol || '';
+  if (protocol === 'capacitor:' || protocol === 'file:') {
+    return false;
+  }
+  const host = window.location?.hostname || '';
+  const port = window.location?.port || '';
+  if ((host === 'localhost' || host === '127.0.0.1') && !port) {
+    return false;
+  }
+  return true;
+}
+
+const SENSITIVE_OR_TECHNICAL_LOG_PATTERN =
+  /package\s*id|com\.zulhanpedia|build\s+berurutan|tanggal\s+build|unduh\s+file|periksa\s+update\s+github|keystore|secret|token|workflow|capacitor|gradle|minsdk|apk\s+kit|\.ya?ml|\.jks|github\s+actions|termux/i;
+
+export function formatCleanReleaseNotes(
+  raw: string,
+  fallback = 'Pembaruan stabilitas, performa, dan perbaikan tampilan aplikasi.'
+): string {
+  if (!raw || !raw.trim()) return fallback;
+
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => {
+      let cleaned = line
+        .trim()
+        .replace(/^#{1,6}\s*/, '')
+        .replace(/\*\*|__|`/g, '')
+        .replace(/\s*\([0-9a-f]{6,12}\)\s*$/i, '')
+        .trim();
+
+      if (!cleaned) return '';
+      if (SENSITIVE_OR_TECHNICAL_LOG_PATTERN.test(cleaned)) return '';
+      if (/^FinansialQuu\s*#\d+/i.test(cleaned)) return '';
+      if (/^Versi\s*:\s*v?\d/i.test(cleaned)) return '';
+      if (/^Log\s+Perubahan\s*:?$/i.test(cleaned)) return '';
+
+      if (/^[-*•]\s+/.test(cleaned)) {
+        cleaned = cleaned.replace(/^[-*•]\s+/, '• ');
+      }
+      return cleaned;
+    })
+    .filter(Boolean);
+
+  return lines.length > 0 ? lines.join('\n') : fallback;
+}
+
 function mapRelease(data: RawGitHubRelease, cleanRepo: string): GitHubReleaseInfo {
   const apkAsset = data.assets?.find((a) => a.name.toLowerCase().endsWith('.apk')) || null;
   return {
     version: normalizeVersion(data.tag_name || data.name || '0.0.0'),
     name: data.name || data.tag_name || 'Rilis Terbaru',
-    body: data.body || 'Pembaruan stabilitas, log rilis, dan peningkatan aplikasi.',
+    body: formatCleanReleaseNotes(
+      data.body || '',
+      'Pembaruan stabilitas, performa, dan perbaikan tampilan aplikasi.'
+    ),
     publishedAt: data.published_at || new Date().toISOString(),
     htmlUrl: data.html_url || `https://github.com/${cleanRepo}/releases`,
     apkUrl: apkAsset ? apkAsset.browser_download_url : null,

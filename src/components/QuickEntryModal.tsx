@@ -3,9 +3,7 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Delete,
   ImagePlus,
-  Keyboard,
   Loader2,
   ScanLine,
   X,
@@ -66,7 +64,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [date, setDate] = useState(toISODate(new Date()));
   const [time, setTime] = useState(toHHMM(new Date()));
   const [note, setNote] = useState('');
-  const [showKeypad, setShowKeypad] = useState(false);
   const [error, setError] = useState('');
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
@@ -112,7 +109,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       setDate(editing.date);
       setTime(editing.time);
       setNote(editing.note);
-      setShowKeypad(false);
     } else {
       const now = new Date();
       setType('expense');
@@ -127,7 +123,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       setDate(toISODate(now));
       setTime(toHHMM(now));
       setNote('');
-      setShowKeypad(false);
     }
   }, [open, editing, categories, wallets]);
 
@@ -145,23 +140,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     } else {
       setCategoryId('transfer');
     }
-  };
-
-  const handleKeypadPress = (key: string) => {
-    setError('');
-    if (key === 'C') {
-      setAmountStr('0');
-      return;
-    }
-    if (key === 'DEL') {
-      setAmountStr((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
-      return;
-    }
-    if (key === '000') {
-      setAmountStr((prev) => (prev === '0' ? '0' : prev + '000'));
-      return;
-    }
-    setAmountStr((prev) => (prev === '0' ? key : prev + key));
   };
 
   const runReceiptScan = async (file: File) => {
@@ -305,7 +283,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label="Catat Transaksi"
@@ -337,7 +315,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
           <div className="mt-3">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">Nominal Catatan (Rp)</p>
-            <div className="mt-1 flex items-center justify-between gap-2">
+            <div className="mt-1">
               <input
                 type="text"
                 inputMode="numeric"
@@ -350,14 +328,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 placeholder="Rp 0"
                 className="w-full bg-transparent text-3xl font-extrabold text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none tabular-nums"
               />
-              <button
-                type="button"
-                onClick={() => setShowKeypad((v) => !v)}
-                className="px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Keyboard className="w-4 h-4" />
-                {showKeypad ? 'Tutup Keypad' : 'Keypad'}
-              </button>
             </div>
           </div>
         </div>
@@ -375,7 +345,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
           {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
             {([
@@ -537,22 +507,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               </button>
             ))}
           </div>
-
-          {/* Optional On-screen Keypad */}
-          {showKeypad && (
-            <div className="grid grid-cols-3 gap-2 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'DEL'].map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => handleKeypadPress(k)}
-                  className="h-11 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-700 text-sm font-bold text-zinc-900 dark:text-zinc-100 active:scale-95 flex items-center justify-center tabular-nums"
-                >
-                  {k === 'DEL' ? <Delete className="w-4 h-4" /> : k}
-                </button>
-              ))}
-            </div>
-          )}
 
           {/* Category Grid (hidden on Pindah Saldo) */}
           {type !== 'transfer' ? (

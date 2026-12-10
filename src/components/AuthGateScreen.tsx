@@ -306,11 +306,13 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({ onAuthenticated 
             </button>
           </form>
 
-          {/* Local privacy note */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] p-3 flex items-center gap-2.5 text-left">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          {/* Local privacy & first-setup note */}
+          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] p-3 flex items-start gap-2.5 text-left">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-              Akun, dompet, kategori, dan transaksi Anda disimpan pada perangkat ini.
+              {mode === 'register'
+                ? 'Setelah masuk, pengguna baru perlu mengatur Dompet Digital & Rekening Bank beserta saldo awalnya terlebih dahulu.'
+                : 'Akun, dompet, kategori, dan transaksi Anda disimpan pada perangkat ini.'}
             </p>
           </div>
         </div>

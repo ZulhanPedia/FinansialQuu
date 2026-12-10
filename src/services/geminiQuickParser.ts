@@ -1,5 +1,5 @@
 import { Category, CategoryIconName, SyncConfig, TransactionType, Wallet } from '../types/finance';
-import { ParsedQuickCommand, parseQuickCommand } from './quickCommandParser';
+import { inferWalletMeta, ParsedQuickCommand, parseQuickCommand } from './quickCommandParser';
 
 export interface GeminiQuickParseResponse {
   ok: boolean;
@@ -83,11 +83,14 @@ function normalizeGeminiPayload(
 
   const suggestedWallet =
     !walletExists && d.suggestedWalletName?.trim()
-      ? {
-          name: d.suggestedWalletName.trim(),
-          type: d.suggestedWalletType || 'ewallet',
-          color: '#2563EB',
-        }
+      ? (() => {
+          const inferred = inferWalletMeta(d.suggestedWalletName.trim(), d.suggestedWalletType);
+          return {
+            name: d.suggestedWalletName.trim(),
+            type: inferred.type,
+            color: inferred.color,
+          };
+        })()
       : localFallback.suggestedWallet;
 
   const title = (d.title || '').trim() || localFallback.title;

@@ -40,13 +40,17 @@ const WALLET_TYPE_LABELS: Record<WalletType, string> = {
 const COLOR_SWATCHES = ['#16A34A', '#2563EB', '#06B6D4', '#8B5CF6', '#F59E0B', '#EF4444'];
 
 const WALLET_PRESETS: { name: string; type: WalletType; color: string; note: string }[] = [
-  { name: 'GoPay', type: 'ewallet', color: '#06B6D4', note: 'Saldo GoPay' },
-  { name: 'SeaBank', type: 'bank', color: '#F59E0B', note: 'Rekening SeaBank' },
+  { name: 'GoPay', type: 'ewallet', color: '#06B6D4', note: 'Dompet digital GoPay' },
+  { name: 'SeaBank', type: 'ewallet', color: '#F59E0B', note: 'Dompet digital SeaBank' },
+  { name: 'Blu', type: 'ewallet', color: '#06B6D4', note: 'Dompet digital Blu' },
+  { name: 'DANA', type: 'ewallet', color: '#06B6D4', note: 'Dompet digital DANA' },
+  { name: 'ShopeePay', type: 'ewallet', color: '#F59E0B', note: 'Dompet digital ShopeePay' },
+  { name: 'OVO', type: 'ewallet', color: '#8B5CF6', note: 'Dompet digital OVO' },
   { name: 'BRI', type: 'bank', color: '#2563EB', note: 'Rekening Bank BRI' },
+  { name: 'BNI', type: 'bank', color: '#F59E0B', note: 'Rekening Bank BNI' },
+  { name: 'BTN', type: 'bank', color: '#2563EB', note: 'Rekening Bank BTN' },
+  { name: "Livin' Mandiri", type: 'bank', color: '#2563EB', note: "Rekening Bank Livin' Mandiri" },
   { name: 'BCA', type: 'bank', color: '#2563EB', note: 'Rekening Bank BCA' },
-  { name: 'DANA', type: 'ewallet', color: '#06B6D4', note: 'Saldo DANA' },
-  { name: 'OVO', type: 'ewallet', color: '#8B5CF6', note: 'Saldo OVO' },
-  { name: 'Mandiri', type: 'bank', color: '#2563EB', note: 'Rekening Bank Mandiri' },
 ];
 
 export const WalletsView: React.FC<WalletsViewProps> = ({
@@ -170,7 +174,7 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
       <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-3.5 flex items-start gap-2.5 text-xs text-blue-900 dark:text-blue-200">
         <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          Setiap dompet atau rekening (contoh: <strong>GoPay</strong>, <strong>SeaBank</strong>, <strong>BRI</strong>, dan <strong>Tunai</strong>) otomatis <strong>berkurang</strong> saat Anda catat pengeluaran, dan <strong>bertambah</strong> saat Anda catat pemasukan. Tekan <strong>Tambah Dompet</strong> untuk menambah rekening baru beserta saldo awalnya, atau <strong>Ubah Saldo Awal</strong> di kartu dompet yang sudah ada.
+          Atur <strong>Dompet Digital</strong> (contoh: <strong>GoPay</strong>, <strong>SeaBank</strong>, <strong>Blu</strong>, <strong>DANA</strong>, <strong>ShopeePay</strong>) maupun <strong>Rekening Bank</strong> (contoh: <strong>BRI</strong>, <strong>BNI</strong>, <strong>BTN</strong>, <strong>Livin&apos;</strong>, <strong>BCA</strong>) beserta saldo awalnya. Saldo otomatis berkurang saat mencatat pengeluaran dan bertambah saat mencatat pemasukan.
         </p>
       </div>
 
@@ -299,10 +303,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
 
       {/* Single Wallet Initial Balance Modal */}
       {singleInitialTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none">
           <form
             onSubmit={handleSaveSingleInitial}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -344,10 +348,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
 
       {/* Add Wallet Modal */}
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none">
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -474,10 +478,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
 
       {/* Adjust Balance Modal */}
       {adjustTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none">
           <form
             onSubmit={handleSubmitAdjust}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">

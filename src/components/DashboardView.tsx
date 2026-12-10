@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Sparkles,
   Target,
+  Wallet as WalletIcon,
   Zap,
 } from 'lucide-react';
 import { parseQuickCommandWithGemini } from '../services/geminiQuickParser';
@@ -41,6 +42,8 @@ interface DashboardViewProps {
   isSyncing: boolean;
   hideBalances: boolean;
   syncConfig?: SyncConfig;
+  showNewUserWalletNotice?: boolean;
+  onDismissNewUserWalletNotice?: () => void;
   onToggleHideBalances: () => void;
   onNavigate: (menu: MenuId) => void;
   onQuickAdd: () => void;
@@ -60,6 +63,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isSyncing,
   hideBalances,
   syncConfig,
+  showNewUserWalletNotice = false,
+  onDismissNewUserWalletNotice,
   onToggleHideBalances,
   onNavigate,
   onQuickAdd,
@@ -238,6 +243,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Panduan Pengguna Baru: Atur Dompet & Rekening Terlebih Dahulu */}
+      {showNewUserWalletNotice && (
+        <section
+          role="region"
+          aria-label="Panduan pengguna baru"
+          className="rounded-2xl bg-blue-50 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <WalletIcon className="w-5 h-5" />
+            </span>
+            <div className="space-y-1 min-w-0">
+              <h2 className="text-sm font-bold text-blue-950 dark:text-blue-100">
+                Pengguna Baru? Atur Dompet &amp; Rekening Anda Dahulu
+              </h2>
+              <p className="text-xs text-blue-900/85 dark:text-blue-200/90 leading-relaxed">
+                Tambahkan dompet digital (GoPay, SeaBank, Blu, DANA, ShopeePay) dan rekening bank (BRI, BNI, BTN, Livin&apos;) beserta saldo awalnya agar setiap catatan keluar-masuk terhitung akurat.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {onDismissNewUserWalletNotice && (
+              <button
+                type="button"
+                onClick={onDismissNewUserWalletNotice}
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-900/40 whitespace-nowrap"
+              >
+                Nanti Saja
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('wallets')}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Atur Dompet &amp; Rekening
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Catat Cepat Perintah Teks (Lokal instan + Opsional Analisa AI Gemini) */}
       <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">

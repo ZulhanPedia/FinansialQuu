@@ -355,6 +355,13 @@ export function App() {
   const pendingResyncRef = useRef(false);
   const [dismissedBannerVersion, setDismissedBannerVersion] = useState<string | null>(null);
   const [bannerInstalling, setBannerInstalling] = useState(false);
+  const [walletOnboardingDismissed, setWalletOnboardingDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fq_wallet_setup_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState<string | null>(null);
   const lastAutoCheckAtRef = useRef(0);
   const lastAutoCheckOkRef = useRef(false);
@@ -1277,7 +1284,15 @@ export function App() {
                 };
               });
               setIsUnlocked(true);
-              showToast(`Selamat datang, ${userName}!`);
+              const needsWalletSetup =
+                state.wallets.length <= 1 &&
+                state.wallets.every((w) => w.initialBalance === 0) &&
+                state.transactions.length === 0;
+              showToast(
+                needsWalletSetup
+                  ? `Selamat datang, ${userName}! Silakan atur Dompet & Rekening Anda terlebih dahulu.`
+                  : `Selamat datang, ${userName}!`
+              );
             }}
           />
         </div>
@@ -1614,6 +1629,20 @@ export function App() {
               isSyncing={isSyncing}
               hideBalances={state.preferences.hideBalances}
               syncConfig={state.syncConfig}
+              showNewUserWalletNotice={
+                !walletOnboardingDismissed &&
+                state.wallets.length <= 1 &&
+                state.wallets.every((w) => w.initialBalance === 0) &&
+                state.transactions.length === 0
+              }
+              onDismissNewUserWalletNotice={() => {
+                setWalletOnboardingDismissed(true);
+                try {
+                  localStorage.setItem('fq_wallet_setup_dismissed_v1', '1');
+                } catch {
+                  // ignore
+                }
+              }}
               onToggleHideBalances={() =>
                 setState((prev) => ({
                   ...prev,

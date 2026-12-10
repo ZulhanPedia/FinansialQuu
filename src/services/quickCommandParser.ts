@@ -53,7 +53,31 @@ const PAYMENT_RULES: PaymentRule[] = [
     specificBrand: true,
   },
   {
-    pattern: /\b(?:shopeepay|spay)\b/i,
+    pattern: /\b(?:seabank|sea\s*bank)\b/i,
+    label: 'SeaBank',
+    walletHints: ['seabank'],
+    walletType: 'ewallet',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:blu(?:\s*bca)?|blubca)\b/i,
+    label: 'Blu',
+    walletHints: ['blu', 'blubca'],
+    walletType: 'ewallet',
+    color: '#06B6D4',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bdana\b/i,
+    label: 'DANA',
+    walletHints: ['dana'],
+    walletType: 'ewallet',
+    color: '#06B6D4',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:shopeepay|shopee\s*pay|spay)\b/i,
     label: 'ShopeePay',
     walletHints: ['shopeepay', 'spay'],
     walletType: 'ewallet',
@@ -69,19 +93,91 @@ const PAYMENT_RULES: PaymentRule[] = [
     specificBrand: true,
   },
   {
-    pattern: /\bdana\b/i,
-    label: 'DANA',
-    walletHints: ['dana'],
+    pattern: /\b(?:linkaja|link\s*aja)\b/i,
+    label: 'LinkAja',
+    walletHints: ['linkaja'],
+    walletType: 'ewallet',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s*jago|jago)\b/i,
+    label: 'Jago',
+    walletHints: ['jago'],
+    walletType: 'ewallet',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:allo\s*bank|allo)\b/i,
+    label: 'Allo Bank',
+    walletHints: ['allo'],
+    walletType: 'ewallet',
+    color: '#8B5CF6',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s*neo|neobank|bnc)\b/i,
+    label: 'Bank Neo',
+    walletHints: ['neo', 'bnc'],
+    walletType: 'ewallet',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bsuperbank\b/i,
+    label: 'Superbank',
+    walletHints: ['superbank'],
+    walletType: 'ewallet',
+    color: '#16A34A',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bjenius\b/i,
+    label: 'Jenius',
+    walletHints: ['jenius'],
     walletType: 'ewallet',
     color: '#06B6D4',
     specificBrand: true,
   },
   {
-    pattern: /\blinkaja\b/i,
-    label: 'LinkAja',
-    walletHints: ['linkaja'],
+    pattern: /\b(?:isaku|i\.saku)\b/i,
+    label: 'i.saku',
+    walletHints: ['isaku', 'i.saku'],
+    walletType: 'ewallet',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bsakuku\b/i,
+    label: 'Sakuku',
+    walletHints: ['sakuku'],
+    walletType: 'ewallet',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bdoku\b/i,
+    label: 'DOKU',
+    walletHints: ['doku'],
     walletType: 'ewallet',
     color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bastrapay\b/i,
+    label: 'AstraPay',
+    walletHints: ['astrapay'],
+    walletType: 'ewallet',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bflip\b/i,
+    label: 'Flip',
+    walletHints: ['flip'],
+    walletType: 'ewallet',
+    color: '#F59E0B',
     specificBrand: true,
   },
   {
@@ -94,14 +190,38 @@ const PAYMENT_RULES: PaymentRule[] = [
   {
     pattern: /\b(?:kartu\s+debit|debit|atm)\b/i,
     label: 'Debit',
-    walletHints: ['debit', 'bank', 'bca', 'mandiri', 'bni', 'bri'],
+    walletHints: ['debit', 'bank', 'bca', 'mandiri', 'bni', 'bri', 'btn'],
     walletType: 'bank',
     color: '#2563EB',
   },
   {
-    pattern: /\bbca\b/i,
-    label: 'BCA',
-    walletHints: ['bca'],
+    pattern: /\b(?:bri|brimo)\b/i,
+    label: 'BRI',
+    walletHints: ['bri', 'brimo'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bni|wondr)\b/i,
+    label: 'BNI',
+    walletHints: ['bni', 'wondr'],
+    walletType: 'bank',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:btn|bale)\b/i,
+    label: 'BTN',
+    walletHints: ['btn', 'bale'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\blivin'?\b/i,
+    label: "Livin' Mandiri",
+    walletHints: ['livin', 'mandiri'],
     walletType: 'bank',
     color: '#2563EB',
     specificBrand: true,
@@ -115,53 +235,149 @@ const PAYMENT_RULES: PaymentRule[] = [
     specificBrand: true,
   },
   {
-    pattern: /\bbri\b/i,
-    label: 'BRI',
-    walletHints: ['bri', 'brimo'],
+    pattern: /\b(?:bca|mybca)\b/i,
+    label: 'BCA',
+    walletHints: ['bca', 'mybca'],
     walletType: 'bank',
     color: '#2563EB',
     specificBrand: true,
   },
   {
-    pattern: /\bbni\b/i,
-    label: 'BNI',
-    walletHints: ['bni'],
-    walletType: 'bank',
-    color: '#F59E0B',
-    specificBrand: true,
-  },
-  {
-    pattern: /\bbsi\b/i,
+    pattern: /\b(?:bsi|byond)\b/i,
     label: 'BSI',
-    walletHints: ['bsi'],
+    walletHints: ['bsi', 'byond'],
     walletType: 'bank',
     color: '#16A34A',
     specificBrand: true,
   },
   {
-    pattern: /\bseabank\b/i,
-    label: 'SeaBank',
-    walletHints: ['seabank'],
+    pattern: /\b(?:cimb|niaga|octo)\b/i,
+    label: 'CIMB Niaga',
+    walletHints: ['cimb', 'niaga', 'octo'],
+    walletType: 'bank',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bpermata(?:\s*bank)?\b/i,
+    label: 'Permata',
+    walletHints: ['permata'],
+    walletType: 'bank',
+    color: '#16A34A',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bdanamon\b/i,
+    label: 'Danamon',
+    walletHints: ['danamon'],
     walletType: 'bank',
     color: '#F59E0B',
     specificBrand: true,
   },
   {
-    pattern: /\bjago\b/i,
-    label: 'Bank Jago',
-    walletHints: ['jago'],
+    pattern: /\bocbc\b/i,
+    label: 'OCBC',
+    walletHints: ['ocbc'],
+    walletType: 'bank',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bmaybank\b/i,
+    label: 'Maybank',
+    walletHints: ['maybank'],
     walletType: 'bank',
     color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s+mega|mega)\b/i,
+    label: 'Bank Mega',
+    walletHints: ['mega'],
+    walletType: 'bank',
+    color: '#F59E0B',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bpanin\b/i,
+    label: 'Panin',
+    walletHints: ['panin'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\bbjb\b/i,
+    label: 'BJB',
+    walletHints: ['bjb'],
+    walletType: 'bank',
+    color: '#2563EB',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s+dki|jakone)\b/i,
+    label: 'Bank DKI',
+    walletHints: ['dki', 'jakone'],
+    walletType: 'bank',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s+jatim|jatim)\b/i,
+    label: 'Bank Jatim',
+    walletHints: ['jatim'],
+    walletType: 'bank',
+    color: '#EF4444',
+    specificBrand: true,
+  },
+  {
+    pattern: /\b(?:bank\s+jateng|jateng)\b/i,
+    label: 'Bank Jateng',
+    walletHints: ['jateng'],
+    walletType: 'bank',
+    color: '#2563EB',
     specificBrand: true,
   },
   {
     pattern: /\b(?:transfer|tf|rekening|bank)\b/i,
     label: 'Transfer',
-    walletHints: ['bank', 'bca', 'mandiri', 'bri', 'bni', 'seabank', 'jago'],
+    walletHints: ['bank', 'bri', 'bni', 'btn', 'livin', 'mandiri', 'bca', 'bsi'],
     walletType: 'bank',
     color: '#2563EB',
   },
 ];
+
+export function inferWalletMeta(
+  rawName: string,
+  fallbackType?: Wallet['type']
+): { name: string; type: Wallet['type']; color: string } {
+  const clean = cleanSpaces(rawName);
+  const matchedRule = PAYMENT_RULES.find((r) => r.specificBrand && r.pattern.test(clean));
+  if (matchedRule) {
+    return {
+      name: clean || matchedRule.label,
+      type: matchedRule.walletType || 'ewallet',
+      color: matchedRule.color || '#2563EB',
+    };
+  }
+  if (/\b(?:tunai|cash)\b/i.test(clean)) {
+    return { name: clean || 'Tunai', type: 'cash', color: '#16A34A' };
+  }
+  if (/\b(?:tabungan|savings|celengan|deposito)\b/i.test(clean)) {
+    return { name: clean || 'Tabungan', type: 'savings', color: '#8B5CF6' };
+  }
+  if (/\b(?:invest|saham|reksadana|obligasi|emas|bibit|ajaib)\b/i.test(clean)) {
+    return { name: clean || 'Investasi', type: 'investment', color: '#10B981' };
+  }
+  if (/\b(?:bank|rekening|rek|atm|kredit|debit)\b/i.test(clean)) {
+    return { name: clean || 'Rekening Bank', type: 'bank', color: '#2563EB' };
+  }
+  return {
+    name: clean || 'Dompet Digital',
+    type: fallbackType || 'ewallet',
+    color: '#06B6D4',
+  };
+}
 
 const INCOME_KEYWORDS_RE =
   /\b(gaji|gajian|terima|diterima|dapat|dapet|dibayar|bonus|thr|pemasukan|masuk|jual|terjual|penjualan|refund|cashback|komisi|untung|laba|profit|kiriman|dikirim|uang\s+saku|dividen|bunga|hibah|hadiah|honor|fee|upah)\b/i;
@@ -518,9 +734,9 @@ export function parseQuickCommand(
     };
   }
 
-  // 0. Check for "saldo awal <dompet> <nominal>" shortcut
-  const saldoAwalMatch = input.match(/^(?:atur\s+|isi\s+|set\s+)?saldo\s+awal\s+(.+)$/i);
-  if (saldoAwalMatch) {
+  // 0. Check for "saldo awal <dompet> <nominal>" or "saldo <dompet> <nominal>" shortcut
+  const saldoAwalMatch = input.match(/^(?:(?:atur|set)\s+)?saldo\s+(?:awal\s+)?(.+)$/i);
+  if (saldoAwalMatch && !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar)\b/i.test(saldoAwalMatch[1])) {
     const body = saldoAwalMatch[1];
     const amtRe = /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
     const mAmt = amtRe.exec(body);
@@ -538,6 +754,7 @@ export function parseQuickCommand(
 
     const displayWalletName =
       existingWallet?.name || matchedRule?.label || capitalizeFirst(rawWalletName);
+    const inferred = inferWalletMeta(displayWalletName, matchedRule?.walletType || 'ewallet');
 
     return {
       kind: 'initial_balance',
@@ -553,8 +770,8 @@ export function parseQuickCommand(
         : displayWalletName
           ? {
               name: displayWalletName,
-              type: matchedRule?.walletType || 'ewallet',
-              color: matchedRule?.color || '#2563EB',
+              type: inferred.type,
+              color: inferred.color,
             }
           : undefined,
       matchedCategoryId: '',
@@ -597,6 +814,12 @@ export function parseQuickCommand(
   if (forcedType === 'income' || forcedType === 'expense') {
     detectedType = forcedType;
   } else if (hasPlusPrefix) {
+    detectedType = 'income';
+  } else if (
+    /\b(?:top\s*up|isi\s+saldo)\b/i.test(input) &&
+    suggestedWallet?.type !== 'cash' &&
+    !/\b(pulsa|kuota|paket\s*data|token|listrik|pln|game|diamond|ff|ml|voucher)\b/i.test(input)
+  ) {
     detectedType = 'income';
   } else if (INCOME_KEYWORDS_RE.test(input) && !EXPENSE_KEYWORDS_RE.test(input)) {
     detectedType = 'income';

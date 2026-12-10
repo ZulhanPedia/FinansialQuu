@@ -24,7 +24,9 @@ export const SpreadsheetSetupView: React.FC<SpreadsheetSetupViewProps> = ({
 }) => {
   const [webAppUrl, setWebAppUrl] = useState(syncConfig.webAppUrl);
   const [secretPin, setSecretPin] = useState(syncConfig.secretPin);
-  const [autoSyncOnSave, setAutoSyncOnSave] = useState(syncConfig.autoSyncOnSave);
+  const [autoSyncOnSave, setAutoSyncOnSave] = useState(
+    syncConfig.webAppUrl ? syncConfig.autoSyncOnSave : true
+  );
   const [copied, setCopied] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [testing, setTesting] = useState(false);

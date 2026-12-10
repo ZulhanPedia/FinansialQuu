@@ -8,11 +8,14 @@ import {
   CloudOff,
   Eye,
   EyeOff,
+  Loader2,
   Plus,
   RefreshCw,
+  Sparkles,
   Target,
   Zap,
 } from 'lucide-react';
+import { parseQuickCommandWithGemini } from '../services/geminiQuickParser';
 import { ParsedQuickCommand, parseQuickCommand } from '../services/quickCommandParser';
 import {
   BudgetItem,
@@ -66,10 +69,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [forcedType, setForcedType] = useState<'expense' | 'income' | undefined>(undefined);
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+  const [aiParsedOverride, setAiParsedOverride] = useState<{
+    input: string;
+    result: ParsedQuickCommand;
+  } | null>(null);
+  const [isAiParsing, setIsAiParsing] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
-  const parsedCommand = useMemo(
+  const localParsedCommand = useMemo(
     () => parseQuickCommand(quickInput, wallets, categories, forcedType),
     [quickInput, wallets, categories, forcedType]
+  );
+
+  const parsedCommand = useMemo(() => {
+    if (aiParsedOverride && aiParsedOverride.input === quickInput.trim()) {
+      if (forcedType && aiParsedOverride.result.kind === 'transaction') {
+        return { ...aiParsedOverride.result, type: forcedType };
+      }
+      return aiParsedOverride.result;
+    }
+    return localParsedCommand;
+  }, [aiParsedOverride, quickInput, forcedType, localParsedCommand]);
+
+  const isUsingGeminiResult = Boolean(
+    aiParsedOverride && aiParsedOverride.input === quickInput.trim()
   );
 
   // Keep selected wallet synced with parser's smart match unless user manually picked one
@@ -85,6 +108,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   }, [parsedCommand.matchedWalletId, parsedCommand.suggestedWallet, wallets]);
 
+  const handleAnalyzeWithAi = async () => {
+    const trimmed = quickInput.trim();
+    if (!trimmed || isAiParsing) return;
+    setIsAiParsing(true);
+    setAiError(null);
+    const res = await parseQuickCommandWithGemini(trimmed, wallets, categories, forcedType);
+    setIsAiParsing(false);
+    if (res.ok && res.source === 'gemini') {
+      setAiParsedOverride({ input: trimmed, result: res.parsed });
+      setForcedType(undefined);
+    } else if (res.ok && res.source === 'local') {
+      setAiError('Mode offline APK memakai pembaca otomatis lokal (tanpa koneksi server AI).');
+    } else {
+      setAiError(res.error || 'Gagal menganalisa perintah dengan Gemini AI.');
+    }
+  };
+
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!parsedCommand.valid) return;
@@ -96,6 +136,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
     setQuickInput('');
     setForcedType(undefined);
+    setAiParsedOverride(null);
+    setAiError(null);
     setTimeout(() => setQuickFeedback(null), 2600);
   };
 
@@ -186,7 +228,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Catat Cepat Perintah Teks (Hanya di Beranda, 100% Lokal Tanpa AI/API Key) */}
+      {/* Catat Cepat Perintah Teks (Lokal instan + Opsional Analisa AI Gemini) */}
       <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -196,7 +238,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
               Catat Cepat
             </h2>
+            {isUsingGeminiResult && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                <Sparkles className="w-3 h-3" />
+                AI
+              </span>
+            )}
           </div>
+          {quickInput.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={handleAnalyzeWithAi}
+              disabled={isAiParsing}
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              {isAiParsing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              {isAiParsing ? 'Menganalisa...' : 'Analisa AI'}
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleQuickSubmit} className="flex flex-col sm:flex-row gap-2">
@@ -205,9 +268,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             value={quickInput}
             onChange={(e) => {
               setQuickInput(e.target.value);
+              setAiError(null);
+              if (aiParsedOverride && e.target.value.trim() !== aiParsedOverride.input) {
+                setAiParsedOverride(null);
+              }
               if (!e.target.value.trim()) setForcedType(undefined);
             }}
-            placeholder="Ketik: minum kopi 5000 pakai gopay / saldo awal gopay 500rb..."
+            placeholder="Ketik: minum kopi 5000 pakai gopay / topup gopay 100rb..."
             aria-label="Kolom Catat Cepat"
             className="flex-1 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white dark:focus:bg-zinc-900"
           />
@@ -220,6 +287,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Catat
           </button>
         </form>
+
+        {aiError && (
+          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+            {aiError}
+          </p>
+        )}
 
         {/* Live Parser Preview */}
         {quickInput.trim().length > 0 && (

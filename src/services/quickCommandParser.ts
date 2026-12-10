@@ -278,7 +278,7 @@ function detectPaymentMethod(
     }
   }
 
-  // 2. Fallback: standalone clear payment keywords at end (like "qris", "cash", "tunai", "gopay", "ovo", "dana")
+  // 2. Fallback: standalone clear payment keywords at end OR specific brand anywhere (e.g. "topup saldo gopay 50rb")
   if (!matchedRule) {
     for (const rule of PAYMENT_RULES) {
       const isAmbiguousWord =
@@ -298,6 +298,13 @@ function detectPaymentMethod(
           new RegExp(`\\b(?:pakai|pake|via|lewat|secara)?\\s*${rule.pattern.source}\\b`, 'i'),
           ' '
         );
+        break;
+      }
+
+      if (rule.specificBrand && rule.pattern.test(working)) {
+        detectedLabel = rule.label;
+        matchedRule = rule;
+        // Keep brand in title if it's part of topup/isi saldo; only strip preposition if any
         break;
       }
     }
@@ -348,12 +355,18 @@ function suggestCategory(
 } {
   const lower = fullText.toLowerCase();
   const sameTypeCats = categories.filter((c) => c.type === txType);
+  const fallbackIncome =
+    sameTypeCats.find((c) => c.id === 'cat_pemasukan_lain' || c.name.toLowerCase().includes('lain')) ||
+    sameTypeCats[0];
+  const fallbackExpense =
+    sameTypeCats.find((c) => c.id === 'cat_lainnya' || c.name.toLowerCase().includes('lain')) ||
+    sameTypeCats[0];
 
   if (txType === 'income') {
     const incomeSpecs: { re: RegExp; hints: string[]; name: string; icon: CategoryIconName; color: string }[] = [
       {
         re: /\b(gaji|gajian|upah|honor)\b/i,
-        hints: ['gaji', 'salary', 'utama'],
+        hints: ['gaji', 'salary'],
         name: 'Gaji',
         icon: 'briefcase',
         color: '#16A34A',
@@ -372,6 +385,13 @@ function suggestCategory(
         icon: 'trending-up',
         color: '#8B5CF6',
       },
+      {
+        re: /\b(investasi|dividen|bunga|saham|reksadana)\b/i,
+        hints: ['investasi', 'dividen'],
+        name: 'Investasi & Dividen',
+        icon: 'coins',
+        color: '#10B981',
+      },
     ];
 
     for (const spec of incomeSpecs) {
@@ -380,23 +400,23 @@ function suggestCategory(
           spec.hints.some((h) => c.name.toLowerCase().includes(h))
         );
         return {
-          matchedCategoryId: found?.id || sameTypeCats[0]?.id || '',
+          matchedCategoryId: found?.id || fallbackIncome?.id || '',
           suggestedCategory: { name: spec.name, icon: spec.icon, color: spec.color },
         };
       }
     }
 
     return {
-      matchedCategoryId: sameTypeCats[0]?.id || '',
-      suggestedCategory: { name: 'Pemasukan Lainnya', icon: 'coins', color: '#16A34A' },
+      matchedCategoryId: fallbackIncome?.id || '',
+      suggestedCategory: { name: 'Pemasukan Lainnya', icon: 'coins', color: '#14B8A6' },
     };
   }
 
   const expenseSpecs: { re: RegExp; hints: string[]; name: string; icon: CategoryIconName; color: string }[] = [
     {
       re: /\b(kopi|ngopi|coffee|teh|boba|minum|cafe|kafe|latte|matcha|eskrim|es\s+krim)\b/i,
-      hints: ['kopi', 'minum', 'kafe', 'makan', 'jajan'],
-      name: 'Makan & Minum',
+      hints: ['kopi', 'minum', 'kafe', 'jajan'],
+      name: 'Kopi & Jajan',
       icon: 'coffee',
       color: '#D97706',
     },
@@ -422,11 +442,18 @@ function suggestCategory(
       color: '#9333EA',
     },
     {
-      re: /\b(listrik|token|pln|pdam|air|wifi|internet|indihome|pulsa|kuota|paket\s+data|tagihan|sewa|kos|kontrakan)\b/i,
-      hints: ['tagihan', 'listrik', 'pulsa', 'hunian', 'utilitas'],
+      re: /\b(listrik|token|pln|pdam|air|wifi|internet|indihome|pulsa|kuota|paket\s+data|tagihan|topup|top\s*up)\b/i,
+      hints: ['tagihan', 'listrik', 'pulsa', 'utilitas'],
       name: 'Tagihan & Pulsa',
       icon: 'receipt',
       color: '#DC2626',
+    },
+    {
+      re: /\b(sewa|kos|kontrakan|hunian)\b/i,
+      hints: ['hunian', 'sewa'],
+      name: 'Hunian & Sewa',
+      icon: 'home',
+      color: '#0D9488',
     },
     {
       re: /\b(obat|apotek|dokter|klinik|rumah\s+sakit|vitamin|sehat|kesehatan)\b/i,
@@ -450,15 +477,15 @@ function suggestCategory(
         spec.hints.some((h) => c.name.toLowerCase().includes(h))
       );
       return {
-        matchedCategoryId: found?.id || sameTypeCats[0]?.id || '',
+        matchedCategoryId: found?.id || fallbackExpense?.id || '',
         suggestedCategory: { name: spec.name, icon: spec.icon, color: spec.color },
       };
     }
   }
 
   return {
-    matchedCategoryId: sameTypeCats[0]?.id || '',
-    suggestedCategory: { name: 'Belanja Harian', icon: 'shopping-bag', color: '#2563EB' },
+    matchedCategoryId: fallbackExpense?.id || '',
+    suggestedCategory: { name: 'Pengeluaran Lainnya', icon: 'wrench', color: '#64748B' },
   };
 }
 

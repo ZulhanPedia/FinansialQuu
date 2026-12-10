@@ -217,13 +217,25 @@ export function App() {
               }
             : null;
 
+          const mergedSyncConfig = {
+            ...CLEAN_INITIAL_STATE.syncConfig,
+            ...(parsed.syncConfig || {}),
+          };
+          if (
+            mergedSyncConfig.webAppUrl.trim() &&
+            !localStorage.getItem('fq_autosync_default_v4')
+          ) {
+            mergedSyncConfig.autoSyncOnSave = true;
+            localStorage.setItem('fq_autosync_default_v4', '1');
+          }
+
           return {
             ...CLEAN_INITIAL_STATE,
             ...parsed,
             wallets: loadedWallets,
             categories: loadedCategories,
             updateLogs: upgradeLog,
-            syncConfig: { ...CLEAN_INITIAL_STATE.syncConfig, ...(parsed.syncConfig || {}) },
+            syncConfig: mergedSyncConfig,
             updateConfig: {
               ...CLEAN_INITIAL_STATE.updateConfig,
               ...(parsed.updateConfig || {}),
@@ -328,6 +340,11 @@ export function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !state.preferences.pinEnabled);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [autoSyncTick, setAutoSyncTick] = useState(0);
+  const stateRef = useRef<FinanceState>(state);
+  stateRef.current = state;
+  const isSyncingRef = useRef(false);
+  const pendingResyncRef = useRef(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [bannerInstalling, setBannerInstalling] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -500,23 +517,36 @@ export function App() {
 
   const handlePushSync = useCallback(
     async (overrideState?: FinanceState) => {
-      const targetState = overrideState || state;
+      const targetState = overrideState || stateRef.current;
       if (!targetState.syncConfig.webAppUrl.trim()) {
-        navigateTo('spreadsheet_setup');
-        showToast('Atur URL Google Apps Script terlebih dahulu.');
+        if (!overrideState) {
+          navigateTo('spreadsheet_setup');
+          showToast('Atur URL Google Apps Script terlebih dahulu.');
+        }
         return;
       }
 
+      if (isSyncingRef.current) {
+        pendingResyncRef.current = true;
+        return;
+      }
+
+      isSyncingRef.current = true;
       setIsSyncing(true);
       const res = await pushFinanceSnapshot(targetState.syncConfig, targetState);
+      isSyncingRef.current = false;
       setIsSyncing(false);
 
       const nowIso = new Date().toISOString();
       if (res.ok) {
+        const pushedIds = new Set(targetState.transactions.map((t) => t.id));
+        const willResync = pendingResyncRef.current;
         setState((prev) => ({
           ...prev,
-          transactions: prev.transactions.map((t) => ({ ...t, syncStatus: 'synced' })),
-          syncQueue: [],
+          transactions: prev.transactions.map((t) =>
+            pushedIds.has(t.id) ? { ...t, syncStatus: 'synced' } : t
+          ),
+          syncQueue: willResync ? prev.syncQueue : [],
           syncConfig: {
             ...prev.syncConfig,
             lastSyncAt: nowIso,
@@ -533,7 +563,9 @@ export function App() {
             ...prev.syncLogs,
           ].slice(0, 30),
         }));
-        showToast('Berhasil sinkron ke Google Spreadsheet.');
+        if (!willResync) {
+          showToast('Berhasil sinkron ke Google Spreadsheet.');
+        }
       } else {
         setState((prev) => ({
           ...prev,
@@ -550,9 +582,28 @@ export function App() {
         }));
         showToast(res.error || 'Sinkronisasi gagal, data tetap aman di antrean.');
       }
+
+      if (pendingResyncRef.current) {
+        pendingResyncRef.current = false;
+        void handlePushSync(stateRef.current);
+      }
     },
-    [state, showToast]
+    [navigateTo, showToast]
   );
+
+  // Trigger Google Sheets push right after React commits any transaction/wallet mutation
+  useEffect(() => {
+    if (autoSyncTick === 0) return;
+    const current = stateRef.current;
+    if (
+      !current.syncConfig.autoSyncOnSave ||
+      !current.syncConfig.webAppUrl.trim() ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
+      return;
+    }
+    void handlePushSync(current);
+  }, [autoSyncTick, handlePushSync]);
 
   const handlePullSync = useCallback(async () => {
     if (!state.syncConfig.webAppUrl.trim()) {
@@ -648,7 +699,6 @@ export function App() {
       state.categories.find((c) => c.id === data.categoryId)?.name ||
       (data.type === 'transfer' ? 'Pindah Saldo' : 'Catatan');
 
-    let nextStateSnapshot: FinanceState | null = null;
     setState((prev) => {
       const nextTransactions = isEdit
         ? prev.transactions.map((t) => (t.id === txId ? newTx : t))
@@ -662,23 +712,14 @@ export function App() {
         createdAt: nowIso,
       };
 
-      const next: FinanceState = {
+      return {
         ...prev,
         transactions: nextTransactions,
         syncQueue: [queueItem, ...prev.syncQueue.filter((q) => q.entityId !== txId)],
       };
-      nextStateSnapshot = next;
-      return next;
     });
 
-    if (
-      state.syncConfig.autoSyncOnSave &&
-      state.syncConfig.webAppUrl.trim() &&
-      navigator.onLine &&
-      nextStateSnapshot
-    ) {
-      void handlePushSync(nextStateSnapshot);
-    }
+    setAutoSyncTick((n) => n + 1);
   };
 
   const handleQuickCommandSave = (
@@ -724,6 +765,7 @@ export function App() {
         };
       });
 
+      setAutoSyncTick((n) => n + 1);
       showToast(`Saldo awal ${savedWalletName} diatur ke ${formatIDR(parsed.amount)}.`);
       return;
     }
@@ -732,7 +774,6 @@ export function App() {
     const nowIso = now.toISOString();
     const txId = generateId('tx');
 
-    let nextStateSnapshot: FinanceState | null = null;
     setState((prev) => {
       let nextWallets = prev.wallets;
       let targetWalletId = overrideWalletId || parsed.matchedWalletId || '';
@@ -822,25 +863,16 @@ export function App() {
         createdAt: nowIso,
       };
 
-      const next: FinanceState = {
+      return {
         ...prev,
         wallets: nextWallets,
         categories: nextCategories,
         transactions: [newTx, ...prev.transactions],
         syncQueue: [queueItem, ...prev.syncQueue],
       };
-      nextStateSnapshot = next;
-      return next;
     });
 
-    if (
-      state.syncConfig.autoSyncOnSave &&
-      state.syncConfig.webAppUrl.trim() &&
-      navigator.onLine &&
-      nextStateSnapshot
-    ) {
-      void handlePushSync(nextStateSnapshot);
-    }
+    setAutoSyncTick((n) => n + 1);
     showToast(`${parsed.title} (${formatIDR(parsed.amount)}) dicatat.`);
   };
 
@@ -861,6 +893,7 @@ export function App() {
         ...prev.syncQueue.filter((q) => q.entityId !== id),
       ],
     }));
+    setAutoSyncTick((n) => n + 1);
     showToast('Catatan dihapus.');
   };
 
@@ -946,6 +979,7 @@ export function App() {
         ...prev.syncQueue,
       ],
     }));
+    setAutoSyncTick((n) => n + 1);
     showToast(
       params.kind === 'deposit'
         ? `Penambahan tabungan ${goal.name} dicatat.`
@@ -998,6 +1032,7 @@ export function App() {
         ...prev.syncQueue,
       ],
     }));
+    setAutoSyncTick((n) => n + 1);
     showToast(`Catatan saldo ${wallet.name} disesuaikan.`);
   };
 
@@ -1036,6 +1071,7 @@ export function App() {
         ...prev.syncQueue,
       ],
     }));
+    setAutoSyncTick((n) => n + 1);
     showToast(`${item.title} berhasil dicatat.`);
   };
 
@@ -1106,6 +1142,9 @@ export function App() {
           ]
         : prev.syncQueue,
     }));
+    if (extraTx) {
+      setAutoSyncTick((n) => n + 1);
+    }
     showToast('Catatan pembayaran disimpan.');
   };
 

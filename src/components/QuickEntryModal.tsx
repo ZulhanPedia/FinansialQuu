@@ -206,6 +206,39 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     void runReceiptScan(file);
   };
 
+  const handleOpenCamera = async () => {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: {
+            ReceiptCamera?: {
+              capturePhoto: () => Promise<{ cancelled?: boolean; dataUrl?: string }>;
+            };
+          };
+        };
+      }
+    ).Capacitor;
+
+    if (cap?.isNativePlatform?.() && cap.Plugins?.ReceiptCamera?.capturePhoto) {
+      setScanError(null);
+      try {
+        const res = await cap.Plugins.ReceiptCamera.capturePhoto();
+        if (res?.cancelled || !res?.dataUrl) return;
+        const blob = await fetch(res.dataUrl).then((r) => r.blob());
+        const file = new File([blob], 'struk-kamera.jpg', { type: 'image/jpeg' });
+        await runReceiptScan(file);
+      } catch (err) {
+        setScanError(
+          err instanceof Error ? err.message : 'Gagal mengambil foto dari kamera.'
+        );
+      }
+      return;
+    }
+
+    cameraInputRef.current?.click();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (numericAmount <= 0) {
@@ -373,7 +406,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 <button
                   type="button"
                   disabled={isScanning}
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={() => void handleOpenCamera()}
                   className="h-10 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <Camera className="w-4 h-4 shrink-0" />

@@ -48,7 +48,7 @@ export const CLEAN_INITIAL_STATE: FinanceState = {
     secretPin: '',
     spreadsheetUrl: '',
     lastSyncAt: null,
-    autoSyncOnSave: false,
+    autoSyncOnSave: true,
   },
   updateConfig: {
     currentVersion: APP_VERSION,

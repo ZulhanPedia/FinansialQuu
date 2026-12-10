@@ -1,19 +1,17 @@
-/**
- * ============================================================================
- * FinansialQuu - Google Apps Script Bridge (Opsi B: Spreadsheet Pribadi)
- * ============================================================================
- * Cara Pasang (1-2 Menit):
- * 1. Buat Google Spreadsheet baru di Google Drive Anda.
- * 2. Buka menu Ekstensi -> Apps Script.
- * 3. Hapus semua kode bawaan, tempel seluruh kode ini, lalu Simpan (Ctrl+S).
- * 4. Ubah SECRET_PIN di bawah agar sama dengan PIN di aplikasi HP Anda.
- * 5. Klik Terapkan (Deploy) -> Deployment Baru (New deployment)
- *    - Jenis: Aplikasi Web (Web app)
- *    - Jalankan sebagai (Execute as): Saya (Me)
- *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)
- * 6. Salin URL Web App yang muncul dan tempel ke menu Koneksi Spreadsheet.
- * ============================================================================
- */
+// ============================================================================
+// FinansialQuu - Google Apps Script Bridge (Spreadsheet Pribadi)
+// ============================================================================
+// Cara Pasang (1-2 Menit):
+// 1. Buat Google Spreadsheet baru di Google Drive Anda.
+// 2. Buka menu Ekstensi -> Apps Script.
+// 3. Hapus semua kode bawaan, tempel seluruh kode ini, lalu Simpan (Ctrl+S).
+// 4. Ubah SECRET_PIN di bawah agar sama dengan PIN di aplikasi HP Anda.
+// 5. Klik Terapkan (Deploy) -> Deployment Baru (New deployment)
+//    - Jenis: Aplikasi Web (Web app)
+//    - Jalankan sebagai (Execute as): Saya (Me)
+//    - Yang memiliki akses (Who has access): Siapa saja (Anyone)
+// 6. Salin URL Web App yang muncul dan tempel ke menu Hubungkan Google Sheets.
+// ============================================================================
 
 var SECRET_PIN = 'FIN2026';
 var TIMEZONE = 'Asia/Jakarta';

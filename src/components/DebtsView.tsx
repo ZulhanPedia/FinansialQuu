@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, HandCoins, Plus, Trash2, X } from 'lucide-react';
 import { DebtRecord, Wallet } from '../types/finance';
 import { formatIDR, formatShortDate } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
 
 interface DebtsViewProps {
@@ -31,6 +32,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [showAdd, setShowAdd] = useState(false);
   const [payModal, setPayModal] = useState<DebtRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DebtRecord | null>(null);
+
+  useModalBackHandler(showAdd, () => setShowAdd(false));
+  useModalBackHandler(Boolean(payModal), () => setPayModal(null));
 
   const [personName, setPersonName] = useState('');
   const [totalAmount, setTotalAmount] = useState('');

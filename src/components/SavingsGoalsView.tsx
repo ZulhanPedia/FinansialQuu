@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertCircle, MinusCircle, Plus, PlusCircle, Target, Trash2, X } from 'lucide-react';
 import { SavingsGoal, Wallet } from '../types/finance';
 import { formatIDR, formatShortDate, monthsRemaining } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
 
 interface SavingsGoalsViewProps {
@@ -35,6 +36,12 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
     kind: 'deposit' | 'withdraw';
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SavingsGoal | null>(null);
+
+  useModalBackHandler(showAddModal, () => setShowAddModal(false));
+  useModalBackHandler(Boolean(txModal), () => {
+    setTxError(null);
+    setTxModal(null);
+  });
 
   // Add goal form
   const [name, setName] = useState('');

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CalendarClock, CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { Category, RecurringItem, Wallet } from '../types/finance';
 import { formatIDR } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
 
 interface RecurringViewProps {
@@ -26,6 +27,8 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
   const currentPeriod = '2026-12';
   const [showModal, setShowModal] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RecurringItem | null>(null);
+
+  useModalBackHandler(showModal, () => setShowModal(false));
 
   const [title, setTitle] = useState('');
   const [type, setType] = useState<'expense' | 'income'>('expense');

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { Category, CategoryIconName } from '../types/finance';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CATEGORY_ICON_OPTIONS, CategoryIcon } from './CategoryIcon';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -20,6 +21,8 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
   const [tab, setTab] = useState<'expense' | 'income'>('expense');
   const [showAdd, setShowAdd] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
+
+  useModalBackHandler(showAdd, () => setShowAdd(false));
 
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<CategoryIconName>('utensils');

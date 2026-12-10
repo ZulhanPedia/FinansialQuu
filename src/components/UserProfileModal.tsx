@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { LogIn, LogOut, UserCheck, X } from 'lucide-react';
 import { AppPreferences } from '../types/finance';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 
 interface UserProfileModalProps {
   open: boolean;
@@ -30,6 +31,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setError('');
     }
   }, [open, preferences.isLoggedIn, preferences.userName, preferences.userEmail]);
+
+  useModalBackHandler(open, onClose);
 
   if (!open) return null;
 

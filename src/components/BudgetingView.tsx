@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { BudgetItem, Category, Transaction } from '../types/finance';
 import { formatIDR, getCycleRange } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CategoryIcon } from './CategoryIcon';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -30,6 +31,8 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
   );
   const [limitAmount, setLimitAmount] = useState('1000000');
   const [deleteTarget, setDeleteTarget] = useState<BudgetItem | null>(null);
+
+  useModalBackHandler(showModal, () => setShowModal(false));
 
   const cycle = useMemo(() => getCycleRange(new Date(), paydayStartDay), [paydayStartDay]);
   const expenseCategories = categories.filter((c) => c.type === 'expense');

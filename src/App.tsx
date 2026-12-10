@@ -70,6 +70,7 @@ import {
   Wallet,
 } from './types/finance';
 import { computeWalletBalance, formatIDR, generateId, toHHMM, toISODate } from './utils/format';
+import { markModalClosingForNavigation } from './utils/useModalBackHandler';
 
 const STORAGE_KEY = 'finalsialquu_state_v1';
 const DEFAULTS_SEEDED_KEY = 'finalsialquu_defaults_seeded_v1';
@@ -276,8 +277,10 @@ export function App() {
     const handlePopState = (event: PopStateEvent) => {
       const stateMenu = event.state?.fqMenu as MenuId | undefined;
       if (stateMenu) {
-        activeMenuRef.current = stateMenu;
-        setActiveMenuRaw(stateMenu);
+        if (stateMenu !== activeMenuRef.current) {
+          activeMenuRef.current = stateMenu;
+          setActiveMenuRaw(stateMenu);
+        }
         return;
       }
       if (activeMenuRef.current !== 'dashboard') {
@@ -298,6 +301,11 @@ export function App() {
     if (curr === nextMenu) return;
 
     if (typeof window !== 'undefined') {
+      if (window.history.state?.fqModalId) {
+        markModalClosingForNavigation();
+        window.history.replaceState({ fqMenu: curr }, '');
+      }
+
       const currIsSub = SUB_MENUS.includes(curr);
       const nextIsSub = SUB_MENUS.includes(nextMenu);
 

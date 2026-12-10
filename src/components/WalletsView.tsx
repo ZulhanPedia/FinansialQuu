@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Transaction, Wallet, WalletType } from '../types/finance';
 import { computeWalletBalance, formatIDR } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
 
 interface WalletsViewProps {
@@ -64,6 +65,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
   const [adjustTarget, setAdjustTarget] = useState<Wallet | null>(null);
   const [actualAmount, setActualAmount] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Wallet | null>(null);
+
+  useModalBackHandler(Boolean(singleInitialTarget), () => setSingleInitialTarget(null));
+  useModalBackHandler(showAdd, () => setShowAdd(false));
+  useModalBackHandler(Boolean(adjustTarget), () => setAdjustTarget(null));
 
   // Add wallet form state
   const [name, setName] = useState('');

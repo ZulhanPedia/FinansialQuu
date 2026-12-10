@@ -1,16 +1,32 @@
 import { Transaction, Wallet } from '../types/finance';
 
+function formatExactCompactUnit(
+  abs: number,
+  unitValue: number,
+  unitSuffix: string,
+  prefix: string
+): string {
+  const whole = Math.floor(abs / unitValue);
+  const rem = abs % unitValue;
+  if (rem === 0) {
+    return `${prefix}Rp ${whole.toLocaleString('id-ID')} ${unitSuffix}`;
+  }
+  const decDigits = Math.round(Math.log10(unitValue));
+  const frac = String(rem).padStart(decDigits, '0').replace(/0+$/, '');
+  return `${prefix}Rp ${whole.toLocaleString('id-ID')},${frac} ${unitSuffix}`;
+}
+
 export function formatIDR(amount: number, compact = false): string {
   const abs = Math.abs(Math.round(amount));
   const prefix = amount < 0 ? '-' : '';
   if (compact && abs >= 1_000_000_000) {
-    return `${prefix}Rp ${(abs / 1_000_000_000).toFixed(1).replace('.0', '')} M`;
+    return formatExactCompactUnit(abs, 1_000_000_000, 'M', prefix);
   }
   if (compact && abs >= 1_000_000) {
-    return `${prefix}Rp ${(abs / 1_000_000).toFixed(1).replace('.0', '')} jt`;
+    return formatExactCompactUnit(abs, 1_000_000, 'jt', prefix);
   }
   if (compact && abs >= 1_000) {
-    return `${prefix}Rp ${Math.round(abs / 1_000)} rb`;
+    return formatExactCompactUnit(abs, 1_000, 'rb', prefix);
   }
   return `${prefix}Rp ${abs.toLocaleString('id-ID')}`;
 }

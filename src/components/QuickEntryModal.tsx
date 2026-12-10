@@ -18,6 +18,7 @@ import {
   Wallet,
 } from '../types/finance';
 import { formatIDR, toHHMM, toISODate } from '../utils/format';
+import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CategoryIcon } from './CategoryIcon';
 
 interface QuickEntryModalProps {
@@ -78,6 +79,17 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useModalBackHandler(open, onClose);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -280,7 +292,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           ? 'Catatan Pemasukan Disimpan'
           : 'Catatan Pindah Saldo Disimpan';
     setSavedBanner(label);
-    setTimeout(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
       onClose();
     }, 850);
   };

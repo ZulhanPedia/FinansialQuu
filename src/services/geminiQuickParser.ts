@@ -1,9 +1,10 @@
-import { Category, CategoryIconName, TransactionType, Wallet } from '../types/finance';
+import { Category, CategoryIconName, SyncConfig, TransactionType, Wallet } from '../types/finance';
 import { ParsedQuickCommand, parseQuickCommand } from './quickCommandParser';
 
 export interface GeminiQuickParseResponse {
   ok: boolean;
   source: 'gemini' | 'local';
+  modelUsed?: string;
   parsed: ParsedQuickCommand;
   error?: string;
 }
@@ -25,6 +26,21 @@ const VALID_ICONS: CategoryIconName[] = [
   'wrench',
 ];
 
+interface RawGeminiParseData {
+  kind?: 'transaction' | 'initial_balance';
+  type?: 'expense' | 'income';
+  amount?: number;
+  title?: string;
+  note?: string;
+  paymentMethod?: string;
+  matchedWalletId?: string;
+  suggestedWalletName?: string;
+  suggestedWalletType?: Wallet['type'];
+  matchedCategoryId?: string;
+  suggestedCategoryName?: string;
+  suggestedCategoryIcon?: string;
+}
+
 function isNativeCapacitorRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
@@ -32,16 +48,144 @@ function isNativeCapacitorRuntime(): boolean {
   return window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
 }
 
+function normalizeGeminiPayload(
+  d: RawGeminiParseData,
+  localFallback: ParsedQuickCommand,
+  wallets: Wallet[],
+  categories: Category[],
+  forcedType?: TransactionType
+): ParsedQuickCommand {
+  const txType: 'expense' | 'income' =
+    forcedType === 'income' || forcedType === 'expense'
+      ? forcedType
+      : d.type === 'income'
+        ? 'income'
+        : 'expense';
+
+  const amount =
+    Number.isFinite(Number(d.amount)) && Number(d.amount) > 0
+      ? Math.round(Number(d.amount))
+      : localFallback.amount;
+
+  const walletExists = d.matchedWalletId
+    ? wallets.find((w) => w.id === d.matchedWalletId)
+    : undefined;
+
+  const categoryExists = d.matchedCategoryId
+    ? categories.find((c) => c.id === d.matchedCategoryId && c.type === txType)
+    : undefined;
+
+  const safeIcon: CategoryIconName = VALID_ICONS.includes(
+    d.suggestedCategoryIcon as CategoryIconName
+  )
+    ? (d.suggestedCategoryIcon as CategoryIconName)
+    : localFallback.suggestedCategory.icon;
+
+  const suggestedWallet =
+    !walletExists && d.suggestedWalletName?.trim()
+      ? {
+          name: d.suggestedWalletName.trim(),
+          type: d.suggestedWalletType || 'ewallet',
+          color: '#2563EB',
+        }
+      : localFallback.suggestedWallet;
+
+  const title = (d.title || '').trim() || localFallback.title;
+
+  return {
+    kind: d.kind === 'initial_balance' ? 'initial_balance' : 'transaction',
+    valid: amount > 0 && Boolean(title),
+    type: txType,
+    amount,
+    title,
+    note: (d.note ?? '').trim(),
+    paymentMethod: (d.paymentMethod ?? '').trim() || localFallback.paymentMethod,
+    matchedWalletId: walletExists?.id || (suggestedWallet ? '' : localFallback.matchedWalletId),
+    suggestedWallet,
+    matchedCategoryId: categoryExists?.id || localFallback.matchedCategoryId,
+    suggestedCategory: {
+      name: (d.suggestedCategoryName || '').trim() || localFallback.suggestedCategory.name,
+      icon: safeIcon,
+      color: txType === 'income' ? '#16A34A' : '#2563EB',
+    },
+  };
+}
+
+async function tryAppsScriptGeminiBridge(
+  trimmed: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forcedType: TransactionType | undefined,
+  syncConfig: SyncConfig | undefined,
+  localFallback: ParsedQuickCommand
+): Promise<GeminiQuickParseResponse | null> {
+  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
+  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(webAppUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'gemini_parse',
+        pin: syncConfig?.secretPin.trim() || '',
+        text: trimmed,
+        forcedType: forcedType === 'income' || forcedType === 'expense' ? forcedType : undefined,
+        wallets: wallets.map((w) => ({ id: w.id, name: w.name, type: w.type })),
+        categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+      }),
+    });
+
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      noKey?: boolean;
+      modelUsed?: string;
+      data?: RawGeminiParseData;
+      error?: string;
+    };
+
+    if (payload.ok && payload.data) {
+      return {
+        ok: true,
+        source: 'gemini',
+        modelUsed: payload.modelUsed,
+        parsed: normalizeGeminiPayload(payload.data, localFallback, wallets, categories, forcedType),
+      };
+    }
+
+    if (payload.noKey) {
+      return null;
+    }
+
+    return {
+      ok: false,
+      source: 'local',
+      parsed: localFallback,
+      error: payload.error || 'Gagal menganalisa perintah melalui Apps Script.',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function parseQuickCommandWithGemini(
   rawInput: string,
   wallets: Wallet[],
   categories: Category[],
-  forcedType?: TransactionType
+  forcedType?: TransactionType,
+  syncConfig?: SyncConfig
 ): Promise<GeminiQuickParseResponse> {
   const localFallback = parseQuickCommand(rawInput, wallets, categories, forcedType);
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { ok: false, source: 'local', parsed: localFallback, error: 'Masukkan teks transaksi terlebih dahulu.' };
+    return {
+      ok: false,
+      source: 'local',
+      parsed: localFallback,
+      error: 'Masukkan teks transaksi terlebih dahulu.',
+    };
   }
 
   try {
@@ -58,6 +202,16 @@ export async function parseQuickCommandWithGemini(
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      const bridgeRes = await tryAppsScriptGeminiBridge(
+        trimmed,
+        wallets,
+        categories,
+        forcedType,
+        syncConfig,
+        localFallback
+      );
+      if (bridgeRes) return bridgeRes;
+
       if (isNativeCapacitorRuntime()) {
         return {
           ok: true,
@@ -75,21 +229,9 @@ export async function parseQuickCommandWithGemini(
 
     const payload = (await res.json()) as {
       ok?: boolean;
+      modelUsed?: string;
       error?: string;
-      data?: {
-        kind?: 'transaction' | 'initial_balance';
-        type?: 'expense' | 'income';
-        amount?: number;
-        title?: string;
-        note?: string;
-        paymentMethod?: string;
-        matchedWalletId?: string;
-        suggestedWalletName?: string;
-        suggestedWalletType?: Wallet['type'];
-        matchedCategoryId?: string;
-        suggestedCategoryName?: string;
-        suggestedCategoryIcon?: string;
-      };
+      data?: RawGeminiParseData;
     };
 
     if (!res.ok || !payload.ok || !payload.data) {
@@ -101,65 +243,23 @@ export async function parseQuickCommandWithGemini(
       };
     }
 
-    const d = payload.data;
-    const txType: 'expense' | 'income' =
-      forcedType === 'income' || forcedType === 'expense'
-        ? forcedType
-        : d.type === 'income'
-          ? 'income'
-          : 'expense';
-
-    const amount = Number.isFinite(Number(d.amount)) && Number(d.amount) > 0
-      ? Math.round(Number(d.amount))
-      : localFallback.amount;
-
-    const walletExists = d.matchedWalletId
-      ? wallets.find((w) => w.id === d.matchedWalletId)
-      : undefined;
-
-    const categoryExists = d.matchedCategoryId
-      ? categories.find((c) => c.id === d.matchedCategoryId && c.type === txType)
-      : undefined;
-
-    const safeIcon: CategoryIconName = VALID_ICONS.includes(d.suggestedCategoryIcon as CategoryIconName)
-      ? (d.suggestedCategoryIcon as CategoryIconName)
-      : localFallback.suggestedCategory.icon;
-
-    const suggestedWallet =
-      !walletExists && d.suggestedWalletName?.trim()
-        ? {
-            name: d.suggestedWalletName.trim(),
-            type: d.suggestedWalletType || 'ewallet',
-            color: '#2563EB',
-          }
-        : localFallback.suggestedWallet;
-
-    const title = (d.title || '').trim() || localFallback.title;
-
-    const merged: ParsedQuickCommand = {
-      kind: d.kind === 'initial_balance' ? 'initial_balance' : 'transaction',
-      valid: amount > 0 && Boolean(title),
-      type: txType,
-      amount,
-      title,
-      note: (d.note ?? '').trim(),
-      paymentMethod: (d.paymentMethod ?? '').trim() || localFallback.paymentMethod,
-      matchedWalletId: walletExists?.id || (suggestedWallet ? '' : localFallback.matchedWalletId),
-      suggestedWallet,
-      matchedCategoryId: categoryExists?.id || localFallback.matchedCategoryId,
-      suggestedCategory: {
-        name: (d.suggestedCategoryName || '').trim() || localFallback.suggestedCategory.name,
-        icon: safeIcon,
-        color: txType === 'income' ? '#16A34A' : '#2563EB',
-      },
-    };
-
     return {
       ok: true,
       source: 'gemini',
-      parsed: merged,
+      modelUsed: payload.modelUsed,
+      parsed: normalizeGeminiPayload(payload.data, localFallback, wallets, categories, forcedType),
     };
   } catch (err) {
+    const bridgeRes = await tryAppsScriptGeminiBridge(
+      trimmed,
+      wallets,
+      categories,
+      forcedType,
+      syncConfig,
+      localFallback
+    );
+    if (bridgeRes) return bridgeRes;
+
     if (isNativeCapacitorRuntime()) {
       return {
         ok: true,

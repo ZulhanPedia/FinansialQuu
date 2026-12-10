@@ -159,10 +159,65 @@ function doPost(e) {
       });
     }
 
+    if (action === 'gemini_parse') {
+      return jsonOut(handleAppsScriptGeminiParse(body));
+    }
+
     return jsonOut({ ok: false, error: 'Aksi POST tidak dikenal: ' + action });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
   }
+}
+
+function handleAppsScriptGeminiParse(body) {
+  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return { ok: false, noKey: true, error: 'Layanan AI eksternal belum aktif pada Script.' };
+  }
+
+  var text = String(body.text || '').trim();
+  if (!text) {
+    return { ok: false, error: 'Teks perintah kosong.' };
+  }
+
+  var promptLines = [
+    'Perintah user: ' + JSON.stringify(text),
+    body.forcedType ? ('Tipe dipaksa user: ' + body.forcedType) : '',
+    'Daftar dompet tersedia: ' + JSON.stringify(body.wallets || []),
+    'Daftar kategori tersedia: ' + JSON.stringify(body.categories || [])
+  ].filter(Boolean).join('\\n');
+
+  var payload = {
+    system_instruction: {
+      parts: [{
+        text: 'Kamu asisten pencatat keuangan berbahasa Indonesia untuk FinansialQuu. Ekstrak perintah catat transaksi singkat ke JSON murni tanpa markdown dengan field: kind ("transaction"|"initial_balance"), type ("expense"|"income"), amount (integer), title (string), note (string), paymentMethod (string), matchedWalletId (string), suggestedWalletName (string), suggestedWalletType ("cash"|"bank"|"ewallet"|"savings"), matchedCategoryId (string), suggestedCategoryName (string), suggestedCategoryIcon (string).'
+      }]
+    },
+    contents: [{ parts: [{ text: promptLines }] }],
+    generationConfig: { responseMimeType: 'application/json' }
+  };
+
+  var models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) {
+      var parsedBody = JSON.parse(res.getContentText() || '{}');
+      var candText = parsedBody.candidates && parsedBody.candidates[0] && parsedBody.candidates[0].content && parsedBody.candidates[0].content.parts && parsedBody.candidates[0].content.parts[0] ? parsedBody.candidates[0].content.parts[0].text : '{}';
+      return { ok: true, modelUsed: model, data: JSON.parse(candText) };
+    }
+    if ((code !== 429 && code !== 404) || i === models.length - 1) {
+      return { ok: false, error: 'Gagal memanggil Gemini (' + code + ').' };
+    }
+  }
+  return { ok: false, error: 'Gagal memproses AI.' };
 }
 
 function replaceSheetRows(sheet, headers, rows) {

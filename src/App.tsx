@@ -605,6 +605,45 @@ export function App() {
     void handlePushSync(current);
   }, [autoSyncTick, handlePushSync]);
 
+  // Auto-flush pending queue on startup, when internet returns, or when returning to app
+  useEffect(() => {
+    const flushIfReady = () => {
+      const current = stateRef.current;
+      if (
+        current.syncConfig.autoSyncOnSave &&
+        current.syncConfig.webAppUrl.trim() &&
+        current.syncQueue.length > 0 &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void handlePushSync(current);
+      }
+    };
+
+    flushIfReady();
+
+    const onOnline = () => flushIfReady();
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        flushIfReady();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [handlePushSync]);
+
   const handlePullSync = useCallback(async () => {
     if (!state.syncConfig.webAppUrl.trim()) {
       navigateTo('spreadsheet_setup');
@@ -1505,6 +1544,7 @@ export function App() {
               pendingCount={state.syncQueue.length}
               isSyncing={isSyncing}
               hideBalances={state.preferences.hideBalances}
+              syncConfig={state.syncConfig}
               onToggleHideBalances={() =>
                 setState((prev) => ({
                   ...prev,
@@ -1548,6 +1588,7 @@ export function App() {
                     { ...goalData, id: generateId('goal'), deposits: [] },
                   ],
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Target tabungan baru ditambahkan.');
               }}
               onGoalTransaction={handleGoalTransaction}
@@ -1556,6 +1597,7 @@ export function App() {
                   ...prev,
                   goals: prev.goals.filter((g) => g.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Target tabungan dihapus.');
               }}
             />
@@ -1589,6 +1631,7 @@ export function App() {
                   ...prev,
                   wallets: [...prev.wallets, { ...w, id: generateId('w') }],
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast(`Dompet ${w.name} ditambahkan.`);
               }}
               onSaveInitialBalances={(updates, newWallets = []) => {
@@ -1605,9 +1648,10 @@ export function App() {
                     wallets: [...updated, ...created],
                   };
                 });
+                setAutoSyncTick((n) => n + 1);
                 showToast('Saldo awal dompet berhasil disimpan.');
               }}
-              onToggleExclude={(id) =>
+              onToggleExclude={(id) => {
                 setState((prev) => ({
                   ...prev,
                   wallets: prev.wallets.map((w) =>
@@ -1615,14 +1659,16 @@ export function App() {
                       ? { ...w, excludeFromSpendable: !w.excludeFromSpendable }
                       : w
                   ),
-                }))
-              }
+                }));
+                setAutoSyncTick((n) => n + 1);
+              }}
               onAdjustBalance={handleAdjustWalletBalance}
               onDeleteWallet={(id) => {
                 setState((prev) => ({
                   ...prev,
                   wallets: prev.wallets.filter((w) => w.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Dompet dihapus.');
               }}
             />
@@ -1654,6 +1700,7 @@ export function App() {
                     ],
                   };
                 });
+                setAutoSyncTick((n) => n + 1);
                 showToast('Batas anggaran disimpan.');
               }}
               onDeleteBudget={(id) => {
@@ -1661,6 +1708,7 @@ export function App() {
                   ...prev,
                   budgets: prev.budgets.filter((b) => b.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Anggaran dihapus.');
               }}
             />
@@ -1677,6 +1725,7 @@ export function App() {
                   ...prev,
                   recurring: [...prev.recurring, { ...item, id: generateId('rec') }],
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Jadwal rutin ditambahkan.');
               }}
               onLogNow={handleLogRecurringNow}
@@ -1685,6 +1734,7 @@ export function App() {
                   ...prev,
                   recurring: prev.recurring.filter((r) => r.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Jadwal rutin dihapus.');
               }}
             />
@@ -1703,6 +1753,7 @@ export function App() {
                     { ...d, id: generateId('debt'), paidAmount: 0, payments: [] },
                   ],
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Catatan utang/piutang disimpan.');
               }}
               onRecordPayment={handleRecordDebtPayment}
@@ -1711,6 +1762,7 @@ export function App() {
                   ...prev,
                   debts: prev.debts.filter((d) => d.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Catatan utang/piutang dihapus.');
               }}
             />
@@ -1724,6 +1776,7 @@ export function App() {
                   ...prev,
                   categories: [...prev.categories, { ...cat, id: generateId('cat') }],
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast(`Kategori ${cat.name} ditambahkan.`);
               }}
               onDeleteCategory={(id) => {
@@ -1731,6 +1784,7 @@ export function App() {
                   ...prev,
                   categories: prev.categories.filter((c) => c.id !== id),
                 }));
+                setAutoSyncTick((n) => n + 1);
                 showToast('Kategori dihapus.');
               }}
             />
@@ -1751,9 +1805,12 @@ export function App() {
           {activeMenu === 'spreadsheet_setup' && (
             <SpreadsheetSetupView
               syncConfig={state.syncConfig}
-              onSaveConfig={(next: SyncConfig) =>
-                setState((prev) => ({ ...prev, syncConfig: next }))
-              }
+              onSaveConfig={(next: SyncConfig) => {
+                setState((prev) => ({ ...prev, syncConfig: next }));
+                if (next.autoSyncOnSave && next.webAppUrl.trim()) {
+                  setAutoSyncTick((n) => n + 1);
+                }
+              }}
             />
           )}
 

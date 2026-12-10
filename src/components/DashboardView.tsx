@@ -22,6 +22,7 @@ import {
   Category,
   MenuId,
   SavingsGoal,
+  SyncConfig,
   Transaction,
   Wallet,
 } from '../types/finance';
@@ -39,6 +40,7 @@ interface DashboardViewProps {
   pendingCount: number;
   isSyncing: boolean;
   hideBalances: boolean;
+  syncConfig?: SyncConfig;
   onToggleHideBalances: () => void;
   onNavigate: (menu: MenuId) => void;
   onQuickAdd: () => void;
@@ -57,6 +59,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   pendingCount,
   isSyncing,
   hideBalances,
+  syncConfig,
   onToggleHideBalances,
   onNavigate,
   onQuickAdd,
@@ -72,6 +75,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [aiParsedOverride, setAiParsedOverride] = useState<{
     input: string;
     result: ParsedQuickCommand;
+    modelUsed?: string;
   } | null>(null);
   const [isAiParsing, setIsAiParsing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -113,13 +117,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (!trimmed || isAiParsing) return;
     setIsAiParsing(true);
     setAiError(null);
-    const res = await parseQuickCommandWithGemini(trimmed, wallets, categories, forcedType);
+    const res = await parseQuickCommandWithGemini(
+      trimmed,
+      wallets,
+      categories,
+      forcedType,
+      syncConfig
+    );
     setIsAiParsing(false);
     if (res.ok && res.source === 'gemini') {
-      setAiParsedOverride({ input: trimmed, result: res.parsed });
+      setAiParsedOverride({ input: trimmed, result: res.parsed, modelUsed: res.modelUsed });
       setForcedType(undefined);
     } else if (res.ok && res.source === 'local') {
-      setAiError('Mode offline APK memakai pembaca otomatis lokal (tanpa koneksi server AI).');
+      setAiError('Mode offline memakai pembaca otomatis lokal di perangkat.');
     } else {
       setAiError(res.error || 'Gagal menganalisa perintah dengan Gemini AI.');
     }
@@ -241,7 +251,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {isUsingGeminiResult && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
                 <Sparkles className="w-3 h-3" />
-                AI
+                {aiParsedOverride?.modelUsed === 'gemini-3.5-flash-lite' ? 'AI Hemat' : 'AI'}
               </span>
             )}
           </div>

@@ -353,9 +353,12 @@ export function App() {
   stateRef.current = state;
   const isSyncingRef = useRef(false);
   const pendingResyncRef = useRef(false);
-  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [dismissedBannerVersion, setDismissedBannerVersion] = useState<string | null>(null);
   const [bannerInstalling, setBannerInstalling] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const lastAutoCheckAtRef = useRef(0);
+  const lastAutoCheckOkRef = useRef(false);
+  const autoCheckInFlightRef = useRef(false);
 
   // Persist to localStorage
   useEffect(() => {
@@ -405,13 +408,15 @@ export function App() {
 
   const checkGitHubUpdates = useCallback(
     async (overrideRepo?: string, silent = false) => {
-      const targetRepo = (overrideRepo ?? state.updateConfig.githubRepo).trim();
+      const latestConfig = stateRef.current.updateConfig;
+      const targetRepo = (overrideRepo ?? latestConfig.githubRepo).trim();
+      const installedVersion = latestConfig.currentVersion;
       const res = await checkGitHubLatestRelease(targetRepo);
       const nowIso = new Date().toISOString();
 
       if (res.ok && res.release) {
         const release = res.release;
-        const newer = isNewerVersion(release.version, state.updateConfig.currentVersion);
+        const newer = isNewerVersion(release.version, installedVersion);
         setState((prev) => {
           const alreadyLoggedAvailable = prev.updateLogs.some(
             (l) => l.kind === 'available' && l.toVersion === release.version
@@ -463,7 +468,7 @@ export function App() {
           isNewer: newer,
           message: newer
             ? `Pembaruan ${release.name} (v${release.version}) tersedia di GitHub Releases!`
-            : `Aplikasi sudah versi terbaru (v${state.updateConfig.currentVersion}).`,
+            : `Aplikasi sudah versi terbaru (v${installedVersion}).`,
         };
       }
 
@@ -495,25 +500,73 @@ export function App() {
         message: res.error || 'Gagal memeriksa pembaruan.',
       };
     },
-    [state.updateConfig.githubRepo, state.updateConfig.currentVersion]
+    []
   );
 
-  // Auto-check GitHub release on launch if repo is configured
-  useEffect(() => {
-    const { autoCheckOnLaunch, githubRepo } = state.updateConfig;
-    if (!autoCheckOnLaunch || !githubRepo.trim()) return;
-    let cancelled = false;
-    checkGitHubUpdates(githubRepo, true).then((res) => {
-      if (!cancelled && res.ok && res.isNewer) {
-        showToast(res.message);
+  const runAutoUpdateCheck = useCallback(
+    async (forceRetry = false) => {
+      const { autoCheckOnLaunch, githubRepo } = stateRef.current.updateConfig;
+      if (!autoCheckOnLaunch || !githubRepo.trim()) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (autoCheckInFlightRef.current) return;
+
+      const elapsed = Date.now() - lastAutoCheckAtRef.current;
+      const minInterval = lastAutoCheckOkRef.current ? 45_000 : 8_000;
+      if (!forceRetry && lastAutoCheckAtRef.current > 0 && elapsed < minInterval) {
+        return;
       }
-    });
-    return () => {
-      cancelled = true;
+
+      autoCheckInFlightRef.current = true;
+      lastAutoCheckAtRef.current = Date.now();
+      try {
+        const res = await checkGitHubUpdates(githubRepo, true);
+        lastAutoCheckOkRef.current = Boolean(res.ok);
+        if (res.ok && res.isNewer) {
+          showToast(res.message);
+        }
+      } finally {
+        autoCheckInFlightRef.current = false;
+      }
+    },
+    [checkGitHubUpdates, showToast]
+  );
+
+  // Auto-check GitHub release on launch, when returning to app, on unlock, or when internet returns
+  useEffect(() => {
+    void runAutoUpdateCheck(true);
+
+    const onFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void runAutoUpdateCheck(false);
+      }
     };
-    // Run once on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const onOnline = () => {
+      void runAutoUpdateCheck(!lastAutoCheckOkRef.current);
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocusOrVisible);
+      window.addEventListener('online', onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onFocusOrVisible);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocusOrVisible);
+        window.removeEventListener('online', onOnline);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onFocusOrVisible);
+      }
+    };
+  }, [runAutoUpdateCheck]);
+
+  useEffect(() => {
+    if (isUnlocked && state.preferences.isLoggedIn) {
+      void runAutoUpdateCheck(!lastAutoCheckOkRef.current);
+    }
+  }, [isUnlocked, state.preferences.isLoggedIn, runAutoUpdateCheck]);
 
   const hasUpdateAvailable = useMemo(() => {
     if (!state.updateConfig.latestRelease) return false;
@@ -1476,70 +1529,78 @@ export function App() {
 
         {/* Content Viewport */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8 space-y-4">
-          {/* Auto-detected GitHub APK Update Banner */}
-          {hasUpdateAvailable && state.updateConfig.latestRelease && !bannerDismissed && (
-            <div className="rounded-2xl bg-blue-600 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-              <div className="min-w-0">
-                <p className="text-xs font-bold truncate">
-                  Pembaruan Tersedia: {state.updateConfig.latestRelease.name}
-                </p>
-                <p className="text-[11px] text-blue-100 truncate">
-                  Versi v{state.updateConfig.latestRelease.version} siap dipasang (terpasang v{state.updateConfig.currentVersion})
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {state.updateConfig.latestRelease.apkUrl && (
+          {/* Auto-detected GitHub APK Update Popup Banner */}
+          {hasUpdateAvailable &&
+            state.updateConfig.latestRelease &&
+            dismissedBannerVersion !== state.updateConfig.latestRelease.version && (
+              <div
+                role="region"
+                aria-label="Pembaruan aplikasi tersedia"
+                className="sticky top-12 z-20 rounded-2xl bg-blue-600 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg border border-blue-500/70"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">
+                    Pembaruan Tersedia: {state.updateConfig.latestRelease.name}
+                  </p>
+                  <p className="text-[11px] text-blue-100 truncate">
+                    Versi v{state.updateConfig.latestRelease.version} siap dipasang (terpasang v{state.updateConfig.currentVersion})
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {state.updateConfig.latestRelease.apkUrl && (
+                    <button
+                      type="button"
+                      disabled={bannerInstalling}
+                      onClick={async () => {
+                        const rel = state.updateConfig.latestRelease;
+                        if (!rel?.apkUrl) return;
+                        setBannerInstalling(true);
+                        try {
+                          const res = await downloadAndInstallApk({
+                            apkUrl: rel.apkUrl,
+                            version: rel.version,
+                          });
+                          addUpdateLog({
+                            fromVersion: state.updateConfig.currentVersion,
+                            toVersion: rel.version,
+                            releaseTitle: rel.name,
+                            notes: res.message,
+                            kind: 'download',
+                          });
+                          showToast(res.message);
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : 'Gagal mengunduh APK.';
+                          showToast(msg);
+                        } finally {
+                          setBannerInstalling(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {bannerInstalling ? 'Mengunduh...' : 'Install Update'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={bannerInstalling}
-                    onClick={async () => {
-                      const rel = state.updateConfig.latestRelease;
-                      if (!rel?.apkUrl) return;
-                      setBannerInstalling(true);
-                      try {
-                        const res = await downloadAndInstallApk({
-                          apkUrl: rel.apkUrl,
-                          version: rel.version,
-                        });
-                        addUpdateLog({
-                          fromVersion: state.updateConfig.currentVersion,
-                          toVersion: rel.version,
-                          releaseTitle: rel.name,
-                          notes: res.message,
-                          kind: 'download',
-                        });
-                        showToast(res.message);
-                      } catch (err) {
-                        const msg = err instanceof Error ? err.message : 'Gagal mengunduh APK.';
-                        showToast(msg);
-                      } finally {
-                        setBannerInstalling(false);
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                    onClick={() => navigateTo('app_update')}
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    {bannerInstalling ? 'Mengunduh...' : 'Install Update'}
+                    Log &amp; Detail
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigateTo('app_update')}
-                  className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
-                >
-                  Log &amp; Detail
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBannerDismissed(true)}
-                  className="px-2 py-1 text-xs text-blue-100 hover:text-white"
-                  aria-label="Tutup banner update"
-                >
-                  ✕
-                </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedBannerVersion(state.updateConfig.latestRelease?.version || null)
+                    }
+                    className="px-2 py-1 text-xs text-blue-100 hover:text-white"
+                    aria-label="Tutup banner update"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           {activeMenu === 'dashboard' && (
             <DashboardView

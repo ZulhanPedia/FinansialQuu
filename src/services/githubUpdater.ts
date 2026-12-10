@@ -119,7 +119,10 @@ export async function checkGitHubLatestRelease(repo: string): Promise<{
   try {
     const latestRes = await fetch(
       `https://api.github.com/repos/${cleanRepo}/releases/latest`,
-      { headers: { Accept: 'application/vnd.github+json' } }
+      {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      }
     );
 
     if (latestRes.ok) {
@@ -131,7 +134,10 @@ export async function checkGitHubLatestRelease(repo: string): Promise<{
     if (latestRes.status === 404) {
       const listRes = await fetch(
         `https://api.github.com/repos/${cleanRepo}/releases?per_page=10`,
-        { headers: { Accept: 'application/vnd.github+json' } }
+        {
+          headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        }
       );
       if (listRes.ok) {
         const list = (await listRes.json()) as RawGitHubRelease[];

@@ -857,6 +857,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                             {title}
                           </p>
+                          {Array.isArray(tx.items) && tx.items.length > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-[10px] font-semibold shrink-0">
+                              {tx.items.length} barang
+                            </span>
+                          )}
                           {tx.paymentMethod && (
                             <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold shrink-0">
                               {tx.paymentMethod}

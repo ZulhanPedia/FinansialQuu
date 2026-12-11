@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { TrendingDown, TrendingUp } from 'lucide-react';
+import { Receipt, TrendingDown, TrendingUp } from 'lucide-react';
 import { Category, Transaction, Wallet } from '../types/finance';
-import { formatIDR } from '../utils/format';
+import { formatIDR, formatShortDate } from '../utils/format';
 import {
   DonutChart,
   DonutSlice,
@@ -138,6 +138,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const sparkValues = monthlyTrend.map((m) => Math.max(0, m.income - m.expense));
 
+  const receiptTransactions = useMemo(
+    () =>
+      selectedMonthTx
+        .filter((t) => Array.isArray(t.items) && t.items.length > 0)
+        .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)),
+    [selectedMonthTx]
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -272,6 +280,80 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           hideBalances={hideBalances}
         />
       </section>
+
+      {receiptTransactions.length > 0 && (
+        <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                Rincian Belanja Struk ({selectedMonth})
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Barang belanjaan pada setiap struk dipecah di bawah ini, namun tetap terhitung sebagai 1 transaksi pada total laporan.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold whitespace-nowrap shrink-0">
+              {receiptTransactions.length} struk
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {receiptTransactions.map((tx) => {
+              const cat = categories.find((c) => c.id === tx.categoryId);
+              const wallet = wallets.find((w) => w.id === tx.walletId);
+              const items = tx.items || [];
+              return (
+                <div
+                  key={tx.id}
+                  className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        {tx.title || cat?.name || 'Belanja Struk'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        {formatShortDate(tx.date)} · {tx.time} · {cat?.name || '-'} ·{' '}
+                        {wallet?.name || '-'} · 1 transaksi ({items.length} barang)
+                      </p>
+                    </div>
+                    <span className="text-sm font-extrabold text-red-600 dark:text-red-400 tabular-nums shrink-0">
+                      {hideBalances ? '••••••' : formatIDR(tx.amount)}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {items.map((it, idx) => (
+                      <div
+                        key={it.id}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="text-[11px] text-zinc-400 tabular-nums w-4 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                            {it.name}
+                          </span>
+                          {it.qty > 1 && (
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-semibold text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+                              x{it.qty}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums shrink-0">
+                          {hideBalances ? '••••' : formatIDR(it.price)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

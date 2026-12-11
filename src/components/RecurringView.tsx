@@ -4,6 +4,7 @@ import { Category, RecurringItem, Wallet } from '../types/finance';
 import { formatIDR } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
+import { RupiahInput } from './RupiahInput';
 
 interface RecurringViewProps {
   items: RecurringItem[];
@@ -224,12 +225,11 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
                   <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                     Nominal (Rp)
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
+                  <RupiahInput
                     required
                     value={amount}
-                    onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+                    onChangeValue={setAmount}
+                    placeholder="250.000"
                     className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
                   />
                 </div>

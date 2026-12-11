@@ -1,14 +1,17 @@
 import { createWorker } from 'tesseract.js';
-import { Category } from '../types/finance';
-import { toHHMM, toISODate } from '../utils/format';
+import { Category, ReceiptLineItem, SyncConfig } from '../types/finance';
+import { generateId, toHHMM, toISODate } from '../utils/format';
 
 export interface ReceiptScanOutput {
-  engine: 'offline_ocr';
+  engine: 'gemini_ai' | 'offline_ocr';
+  modelUsed?: string;
   amount: number;
   transactionType: 'expense' | 'income';
   date: string;
   time: string;
   merchant: string;
+  paymentMethod?: string;
+  items: ReceiptLineItem[];
   itemsSummary: string;
   suggestedCategoryId: string;
   note: string;
@@ -16,10 +19,20 @@ export interface ReceiptScanOutput {
   rawText?: string;
 }
 
-async function prepareReceiptImages(file: File): Promise<{
+interface PreparedReceiptImages {
   previewUrl: string;
+  aiImageBase64: string;
   ocrCanvas: HTMLCanvasElement;
-}> {
+}
+
+function isNativeCapacitorRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return true;
+  return window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+}
+
+async function prepareReceiptImages(file: File): Promise<PreparedReceiptImages> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -29,32 +42,50 @@ async function prepareReceiptImages(file: File): Promise<{
       el.src = objectUrl;
     });
 
-    const maxDim = 1500;
-    const scale = Math.min(1.5, maxDim / Math.max(img.width || 1, img.height || 1));
-    const targetW = Math.max(1, Math.round(img.width * scale));
-    const targetH = Math.max(1, Math.round(img.height * scale));
+    const origW = Math.max(1, img.width || 1);
+    const origH = Math.max(1, img.height || 1);
 
-    const colorCanvas = document.createElement('canvas');
-    colorCanvas.width = targetW;
-    colorCanvas.height = targetH;
-    const colorCtx = colorCanvas.getContext('2d');
-    if (!colorCtx) throw new Error('Kanvas gambar tidak tersedia.');
-    colorCtx.drawImage(img, 0, 0, targetW, targetH);
-    const previewUrl = colorCanvas.toDataURL('image/jpeg', 0.85);
+    // Preserve vertical resolution on tall grocery receipts (width ~1100-1400px, height up to 3200px)
+    const widthScale = Math.min(1.5, Math.max(1100 / origW, 1));
+    let ocrW = Math.round(origW * widthScale);
+    let ocrH = Math.round(origH * widthScale);
+    if (ocrW > 1450) {
+      const f = 1450 / ocrW;
+      ocrW = 1450;
+      ocrH = Math.round(ocrH * f);
+    }
+    if (ocrH > 3200) {
+      const f = 3200 / ocrH;
+      ocrH = 3200;
+      ocrW = Math.round(ocrW * f);
+    }
 
-    // High-contrast luminance thresholding for sharper thermal receipt text
+    // Compressed JPEG for Gemini Vision (fast & clear)
+    const aiScale = Math.min(1, 1280 / origW, 2400 / origH);
+    const aiW = Math.max(1, Math.round(origW * aiScale));
+    const aiH = Math.max(1, Math.round(origH * aiScale));
+
+    const aiCanvas = document.createElement('canvas');
+    aiCanvas.width = aiW;
+    aiCanvas.height = aiH;
+    const aiCtx = aiCanvas.getContext('2d');
+    if (!aiCtx) throw new Error('Kanvas gambar tidak tersedia.');
+    aiCtx.drawImage(img, 0, 0, aiW, aiH);
+    const previewUrl = aiCanvas.toDataURL('image/jpeg', 0.8);
+    const aiImageBase64 = previewUrl.replace(/^data:image\/jpeg;base64,/, '');
+
+    // High-contrast luminance thresholding for sharper offline thermal receipt text
     const ocrCanvas = document.createElement('canvas');
-    ocrCanvas.width = targetW;
-    ocrCanvas.height = targetH;
+    ocrCanvas.width = Math.max(1, ocrW);
+    ocrCanvas.height = Math.max(1, ocrH);
     const ocrCtx = ocrCanvas.getContext('2d');
     if (ocrCtx) {
-      ocrCtx.drawImage(img, 0, 0, targetW, targetH);
-      const imageData = ocrCtx.getImageData(0, 0, targetW, targetH);
+      ocrCtx.drawImage(img, 0, 0, ocrCanvas.width, ocrCanvas.height);
+      const imageData = ocrCtx.getImageData(0, 0, ocrCanvas.width, ocrCanvas.height);
       const data = imageData.data;
 
-      // Compute average luminance for adaptive contrast midpoint
       let sumLum = 0;
-      const totalPixels = targetW * targetH;
+      const totalPixels = ocrCanvas.width * ocrCanvas.height;
       for (let i = 0; i < data.length; i += 4) {
         const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
         sumLum += lum;
@@ -64,8 +95,8 @@ async function prepareReceiptImages(file: File): Promise<{
 
       for (let i = 0; i < data.length; i += 4) {
         const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        // Soft S-curve enhancement instead of harsh pure binary to keep thin strokes readable
-        const enhanced = lum < cutoff ? Math.max(0, lum * 0.45) : Math.min(255, lum + (255 - lum) * 0.65);
+        const enhanced =
+          lum < cutoff ? Math.max(0, lum * 0.42) : Math.min(255, lum + (255 - lum) * 0.68);
         data[i] = enhanced;
         data[i + 1] = enhanced;
         data[i + 2] = enhanced;
@@ -73,7 +104,7 @@ async function prepareReceiptImages(file: File): Promise<{
       ocrCtx.putImageData(imageData, 0, 0);
     }
 
-    return { previewUrl, ocrCanvas };
+    return { previewUrl, aiImageBase64, ocrCanvas };
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -88,14 +119,19 @@ export function parseIndonesianAmountToken(token: string): number {
     cleaned = cleaned.slice(0, -3);
   }
 
-  const digits = cleaned.replace(/\D/g, '');
-  const val = parseInt(digits, 10);
-  if (!Number.isFinite(val) || val < 500 || val > 500_000_000) return 0;
+  // Filter obvious barcodes / invoice IDs (>= 10 digits or unseparated 7+ digits starting with 0/899)
+  const rawDigits = cleaned.replace(/\D/g, '');
+  if (!rawDigits || rawDigits.length >= 10) return 0;
+  if (/^899\d{5,}$/.test(rawDigits)) return 0;
+
+  const val = parseInt(rawDigits, 10);
+  if (!Number.isFinite(val) || val < 100 || val > 200_000_000) return 0;
   return val;
 }
 
 function extractNumbersFromLine(line: string): number[] {
-  const matches = line.match(/(?:rp\.?\s*)?\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{2})?|\d{4,9}/gi) || [];
+  const matches =
+    line.match(/(?:rp\.?\s*)?\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{2})?|\b\d{4,7}\b/gi) || [];
   const results: number[] = [];
   for (const m of matches) {
     const parsed = parseIndonesianAmountToken(m);
@@ -128,9 +164,23 @@ function parseDateFromText(text: string): string {
   }
 
   const months: Record<string, string> = {
-    jan: '01', feb: '02', mar: '03', apr: '04', mei: '05', may: '05',
-    jun: '06', jul: '07', agu: '08', ags: '08', aug: '08', sep: '09',
-    okt: '10', oct: '10', nov: '11', des: '12', dec: '12',
+    jan: '01',
+    feb: '02',
+    mar: '03',
+    apr: '04',
+    mei: '05',
+    may: '05',
+    jun: '06',
+    jul: '07',
+    agu: '08',
+    ags: '08',
+    aug: '08',
+    sep: '09',
+    okt: '10',
+    oct: '10',
+    nov: '11',
+    des: '12',
+    dec: '12',
   };
   const namedMatch = text.match(
     /\b(\d{1,2})\s+(jan|feb|mar|apr|mei|may|jun|jul|agu|ags|aug|sep|okt|oct|nov|des|dec)[a-z]*\s+(20\d{2})\b/i
@@ -160,35 +210,66 @@ function guessCategoryFromText(text: string, categories: Category[]): string {
 
   const findCat = (keywords: string[]): string => {
     for (const kw of keywords) {
-      const matched = expenseCats.find((c) => c.name.toLowerCase().includes(kw) || c.id.includes(kw));
+      const matched = expenseCats.find(
+        (c) => c.name.toLowerCase().includes(kw) || c.id.includes(kw)
+      );
       if (matched) return matched.id;
     }
     return expenseCats[0]?.id || '';
   };
 
-  if (/(pertamina|spbu|shell|vivo|bp|bensin|pertalite|pertamax|solar|parkir|tol|gojek|grab|maxim|kereta|kai|tiket)/.test(lower)) {
+  if (
+    /(pertamina|spbu|shell|vivo|bp|bensin|pertalite|pertamax|solar|parkir|tol|gojek|grab|maxim|kereta|kai|tiket)/.test(
+      lower
+    )
+  ) {
     return findCat(['transport', 'bensin']);
   }
-  if (/(kopi|coffee|starbucks|kenangan|fore|tuku|janji jiwa|chatime|mixue|cinema|xxi|cgv|karaoke)/.test(lower)) {
-    return findCat(['hiburan', 'kopi']);
+  if (
+    /(kopi|coffee|starbucks|kenangan|fore|tuku|janji jiwa|chatime|mixue|cinema|xxi|cgv|karaoke)/.test(
+      lower
+    )
+  ) {
+    return findCat(['kopi', 'hiburan']);
   }
-  if (/(indomaret|alfamart|alfamidi|superindo|hypermart|lottemart|transmart|yogya|minimarket|mart|swalayan|sabun|beras|minyak)/.test(lower)) {
+  if (
+    /(indomaret|alfamart|alfamidi|superindo|hypermart|lottemart|transmart|yogya|minimarket|mart|swalayan|sabun|beras|minyak)/.test(
+      lower
+    )
+  ) {
     return findCat(['belanja', 'harian']);
   }
   if (/(pln|listrik|pdam|air|tagihan|internet|indihome|biznet|myrepublic|wifi|bpjs|pajak)/.test(lower)) {
     return findCat(['tagihan', 'listrik']);
   }
   if (/(pulsa|paket data|telkomsel|indosat|xl|tri|smartfren|axis)/.test(lower)) {
-    return findCat(['pulsa', 'internet']);
+    return findCat(['tagihan', 'pulsa', 'internet']);
   }
   if (/(apotek|kimia farma|k24|guardian|watson|klinik|rumah sakit|rs|dokter|obat|vitamin)/.test(lower)) {
     return findCat(['kesehatan', 'obat']);
   }
-  if (/(resto|warung|warteg|bakso|soto|mie|ayam|geprek|nasi|kfc|mcd|hokben|solaria|pizza|sate|makan|minum|cafe|kafe)/.test(lower)) {
+  if (
+    /(resto|warung|warteg|bakso|soto|mie|ayam|geprek|nasi|kfc|mcd|hokben|solaria|pizza|sate|makan|minum|cafe|kafe)/.test(
+      lower
+    )
+  ) {
     return findCat(['makan', 'minum']);
   }
 
   return expenseCats[0]?.id || '';
+}
+
+function buildItemsSummary(items: ReceiptLineItem[], merchant: string): string {
+  const itemText = items
+    .filter((it) => it.name.trim())
+    .slice(0, 8)
+    .map((it) => `${it.qty > 1 ? `${it.qty}x ` : ''}${it.name.trim()}`)
+    .join(', ');
+  if (merchant && itemText) {
+    return `Struk ${merchant}: ${itemText}${items.length > 8 ? ` (+${items.length - 8} item)` : ''}`;
+  }
+  if (itemText) return itemText;
+  return merchant ? `Struk ${merchant}` : 'Hasil scan struk';
 }
 
 export function parseIndonesianReceiptText(
@@ -202,37 +283,68 @@ export function parseIndonesianReceiptText(
 
   let amount = 0;
   let bestScore = -1;
+  const parsedItems: ReceiptLineItem[] = [];
 
   for (const line of lines) {
     const lower = line.toLowerCase();
     const nums = extractNumbersFromLine(line);
     if (nums.length === 0) continue;
 
-    if (/(telp|hp|wa|npwp|no\.|struk|nota|inv|kasir|tgl|tanggal|item|qty)/.test(lower) && !/total|bayar|jumlah/.test(lower)) {
+    if (
+      /(telp|hp|wa|npwp|no\.|struk|nota|inv|kasir|tgl|tanggal|member|poin|point)/.test(lower) &&
+      !/total|bayar|jumlah/.test(lower)
+    ) {
       continue;
     }
 
-    const lineMax = Math.max(...nums);
-    let score = 1;
+    const lineMax = nums[nums.length - 1];
+    let score = 0;
 
     if (/grand\s*total|total\s*bayar|total\s*belanja|total\s*tagihan|jumlah\s*bayar|harus\s*dibayar/.test(lower)) {
       score = 100;
-    } else if (/\btotal\b/.test(lower) && !/sub\s*total|subtotal/.test(lower)) {
-      score = 80;
-    } else if (/qris|debit|kredit|gopay|ovo|dana|shopeepay|bca|mandiri|bri|bni/.test(lower)) {
-      score = 65;
+    } else if (/\btotal\b/.test(lower) && !/sub\s*total|subtotal|total\s*item|total\s*qty|total\s*hemat|total\s*diskon/.test(lower)) {
+      score = 85;
     } else if (/sub\s*total|subtotal/.test(lower)) {
-      score = 50;
+      score = 55;
+    } else if (/\b(qris|debit|kredit|gopay|ovo|dana|shopeepay)\b/.test(lower)) {
+      score = 45;
     } else if (/bayar|tunai|cash/.test(lower)) {
-      score = 35;
-    } else if (/kembali|change|hemat|diskon|ppn|pajak/.test(lower)) {
+      score = 25;
+    } else if (/kembali|kembalian|change|hemat|diskon|ppn|dpp|pajak/.test(lower)) {
       score = 5;
     }
 
-    if (score > bestScore || (score === bestScore && lineMax > amount)) {
+    if (score > bestScore || (score === bestScore && score >= 50)) {
+      // Prefer LAST matching high-priority TOTAL line (avoid taking subtotal or cash tendered instead)
       bestScore = score;
       amount = lineMax;
+    } else if (score === 0) {
+      // Candidate line item: e.g. "INDOMIE GORENG 2 x 3.100 6.200"
+      const priceMatch = line.match(
+        /^(.+?)\s+(?:(\d+)\s*[xX*]\s*)?(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*$/i
+      );
+      if (priceMatch) {
+        const rawName = priceMatch[1].replace(/[^a-zA-Z0-9\s.,/&()-]/g, '').trim();
+        const itemQty = priceMatch[2] ? Math.max(1, parseInt(priceMatch[2], 10) || 1) : 1;
+        const itemPrice = parseIndonesianAmountToken(priceMatch[3]);
+        if (
+          rawName.length >= 2 &&
+          !/^(subtotal|total|tunai|bayar|kembali|diskon|hemat|ppn|tax)/i.test(rawName) &&
+          itemPrice >= 500
+        ) {
+          parsedItems.push({
+            id: generateId('ri'),
+            name: rawName.slice(0, 48),
+            qty: itemQty,
+            price: itemPrice,
+          });
+        }
+      }
     }
+  }
+
+  if (amount === 0 && parsedItems.length > 0) {
+    amount = parsedItems.reduce((s, it) => s + it.price, 0);
   }
 
   const knownMerchantMatch = rawText.match(
@@ -257,10 +369,7 @@ export function parseIndonesianReceiptText(
   const date = parseDateFromText(rawText);
   const time = parseTimeFromText(rawText);
   const suggestedCategoryId = guessCategoryFromText(rawText, categories);
-
-  const note = merchant
-    ? `Struk ${merchant}`
-    : 'Hasil scan struk (OCR Offline)';
+  const itemsSummary = buildItemsSummary(parsedItems, merchant);
 
   return {
     amount,
@@ -268,23 +377,160 @@ export function parseIndonesianReceiptText(
     date,
     time,
     merchant,
-    itemsSummary: '',
+    items: parsedItems,
+    itemsSummary,
     suggestedCategoryId,
-    note,
+    note: itemsSummary,
     confidence: amount > 0 ? 75 : 35,
     rawText,
   };
 }
 
+interface RawGeminiReceiptResponse {
+  ok?: boolean;
+  noKey?: boolean;
+  modelUsed?: string;
+  error?: string;
+  data?: {
+    merchant?: string;
+    date?: string;
+    time?: string;
+    amount?: number;
+    paymentMethod?: string;
+    suggestedCategoryId?: string;
+    items?: { name?: string; qty?: number; price?: number }[];
+  };
+}
+
+function normalizeGeminiReceipt(
+  raw: NonNullable<RawGeminiReceiptResponse['data']>,
+  categories: Category[],
+  modelUsed?: string
+): ReceiptScanOutput {
+  const merchant = (raw.merchant || '').trim();
+  const normalizedItems: ReceiptLineItem[] = (Array.isArray(raw.items) ? raw.items : [])
+    .map((it) => {
+      const name = (it?.name || '').trim();
+      const qty = Math.max(1, Math.round(Number(it?.qty) || 1));
+      const price = Math.max(0, Math.round(Number(it?.price) || 0));
+      return { id: generateId('ri'), name, qty, price };
+    })
+    .filter((it) => Boolean(it.name));
+
+  const itemsSum = normalizedItems.reduce((s, it) => s + it.price, 0);
+  const rawAmt = Math.round(Number(raw.amount) || 0);
+  const amount = rawAmt > 0 ? rawAmt : itemsSum;
+
+  const validDate =
+    raw.date && /^\d{4}-\d{2}-\d{2}$/.test(raw.date.trim())
+      ? raw.date.trim()
+      : toISODate(new Date());
+  const validTime =
+    raw.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time.trim())
+      ? raw.time.trim()
+      : toHHMM(new Date());
+
+  const expenseCats = categories.filter((c) => c.type === 'expense');
+  const catValid = expenseCats.some((c) => c.id === raw.suggestedCategoryId);
+  const suggestedCategoryId = catValid
+    ? raw.suggestedCategoryId!
+    : guessCategoryFromText(
+        `${merchant} ${normalizedItems.map((i) => i.name).join(' ')}`,
+        categories
+      );
+
+  const itemsSummary = buildItemsSummary(normalizedItems, merchant);
+
+  return {
+    engine: 'gemini_ai',
+    modelUsed,
+    amount,
+    transactionType: 'expense',
+    date: validDate,
+    time: validTime,
+    merchant,
+    paymentMethod: (raw.paymentMethod || '').trim() || undefined,
+    items: normalizedItems,
+    itemsSummary,
+    suggestedCategoryId,
+    note: itemsSummary,
+    confidence: amount > 0 ? 95 : 55,
+  };
+}
+
+async function tryServerGeminiReceipt(
+  aiImageBase64: string,
+  categories: Category[]
+): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; shouldTryBridge: boolean }> {
+  if (isNativeCapacitorRuntime()) {
+    return { ok: false, shouldTryBridge: true };
+  }
+
+  try {
+    const res = await fetch('/api/gemini/scan-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageBase64: aiImageBase64,
+        mimeType: 'image/jpeg',
+        categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+      }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false, shouldTryBridge: true };
+    }
+    const payload = (await res.json()) as RawGeminiReceiptResponse;
+    if (res.ok && payload.ok && payload.data) {
+      return { ok: true, result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed) };
+    }
+    return { ok: false, shouldTryBridge: true };
+  } catch {
+    return { ok: false, shouldTryBridge: true };
+  }
+}
+
+async function tryAppsScriptGeminiReceipt(
+  aiImageBase64: string,
+  categories: Category[],
+  syncConfig?: SyncConfig
+): Promise<ReceiptScanOutput | null> {
+  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
+  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(webAppUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'gemini_scan_receipt',
+        pin: syncConfig?.secretPin.trim() || '',
+        imageBase64: aiImageBase64,
+        mimeType: 'image/jpeg',
+        categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+      }),
+    });
+    const payload = (await res.json()) as RawGeminiReceiptResponse;
+    if (payload.ok && payload.data) {
+      return normalizeGeminiReceipt(payload.data, categories, payload.modelUsed);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function scanReceiptOffline(
   file: File,
   categories: Category[],
-  onProgress?: (statusText: string) => void
+  onProgress?: (statusText: string) => void,
+  prepared?: PreparedReceiptImages
 ): Promise<{ result: ReceiptScanOutput; previewUrl: string }> {
-  onProgress?.('Mengoptimalkan kontras struk...');
-  const { previewUrl, ocrCanvas } = await prepareReceiptImages(file);
+  const images = prepared || (await prepareReceiptImages(file));
 
-  onProgress?.('Memuat mesin OCR lokal di perangkat...');
+  onProgress?.('Membaca struk secara offline di perangkat...');
   let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
   try {
     try {
@@ -305,11 +551,11 @@ export async function scanReceiptOffline(
       });
     }
 
-    const { data } = await worker.recognize(ocrCanvas);
+    const { data } = await worker.recognize(images.ocrCanvas);
     const parsed = parseIndonesianReceiptText(data.text || '', categories);
 
     return {
-      previewUrl,
+      previewUrl: images.previewUrl,
       result: {
         engine: 'offline_ocr',
         ...parsed,
@@ -320,4 +566,36 @@ export async function scanReceiptOffline(
       await worker.terminate().catch(() => {});
     }
   }
+}
+
+export async function scanReceiptHybrid(
+  file: File,
+  categories: Category[],
+  syncConfig?: SyncConfig,
+  onProgress?: (statusText: string) => void
+): Promise<{ result: ReceiptScanOutput; previewUrl: string }> {
+  onProgress?.('Menyiapkan foto struk...');
+  const prepared = await prepareReceiptImages(file);
+
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+  if (isOnline) {
+    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini AI...');
+    const serverAttempt = await tryServerGeminiReceipt(prepared.aiImageBase64, categories);
+    if (serverAttempt.ok) {
+      return { previewUrl: prepared.previewUrl, result: serverAttempt.result };
+    }
+
+    if (serverAttempt.shouldTryBridge) {
+      const bridgeResult = await tryAppsScriptGeminiReceipt(
+        prepared.aiImageBase64,
+        categories,
+        syncConfig
+      );
+      if (bridgeResult) {
+        return { previewUrl: prepared.previewUrl, result: bridgeResult };
+      }
+    }
+  }
+
+  return scanReceiptOffline(file, categories, onProgress, prepared);
 }

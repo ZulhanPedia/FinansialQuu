@@ -54,6 +54,13 @@ export interface Category {
   color: string;
 }
 
+export interface ReceiptLineItem {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+
 export interface Transaction {
   id: string;
   type: TransactionType;
@@ -68,6 +75,7 @@ export interface Transaction {
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   note: string;
+  items?: ReceiptLineItem[];
   syncStatus: SyncStatus;
   updatedAt: string;
 }

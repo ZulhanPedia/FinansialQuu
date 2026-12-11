@@ -163,6 +163,10 @@ function doPost(e) {
       return jsonOut(handleAppsScriptGeminiParse(body));
     }
 
+    if (action === 'gemini_scan_receipt') {
+      return jsonOut(handleAppsScriptGeminiReceiptScan(body));
+    }
+
     return jsonOut({ ok: false, error: 'Aksi POST tidak dikenal: ' + action });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
@@ -220,6 +224,57 @@ function handleAppsScriptGeminiParse(body) {
   return { ok: false, error: 'Gagal memproses AI.' };
 }
 
+function handleAppsScriptGeminiReceiptScan(body) {
+  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return { ok: false, noKey: true, error: 'Layanan AI eksternal belum aktif pada Script.' };
+  }
+
+  var base64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!base64) {
+    return { ok: false, error: 'Foto struk kosong.' };
+  }
+  var mimeType = String(body.mimeType || 'image/jpeg');
+  var expenseCats = (body.categories || []).filter(function(c) { return c.type === 'expense'; });
+
+  var payload = {
+    system_instruction: {
+      parts: [{
+        text: 'Kamu pembaca struk belanja berbahasa Indonesia untuk FinansialQuu. Analisa foto struk ke JSON murni tanpa markdown dengan field: merchant (string), date (YYYY-MM-DD atau ""), time (HH:mm atau ""), amount (integer Grand Total belanja sebenarnya, BUKAN tunai/bayar/kembalian), paymentMethod (string), suggestedCategoryId (string ID kategori pengeluaran paling cocok), items (array of { name: string, qty: integer, price: integer }). Hanya catat item yang jelas terlihat.'
+      }]
+    },
+    contents: [{
+      parts: [
+        { text: 'Analisa foto struk belanja ini. Kategori pengeluaran tersedia: ' + JSON.stringify(expenseCats) },
+        { inline_data: { mime_type: mimeType, data: base64 } }
+      ]
+    }],
+    generationConfig: { responseMimeType: 'application/json' }
+  };
+
+  var models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) {
+      var parsedBody = JSON.parse(res.getContentText() || '{}');
+      var candText = parsedBody.candidates && parsedBody.candidates[0] && parsedBody.candidates[0].content && parsedBody.candidates[0].content.parts && parsedBody.candidates[0].content.parts[0] ? parsedBody.candidates[0].content.parts[0].text : '{}';
+      return { ok: true, modelUsed: model, data: JSON.parse(candText) };
+    }
+    if ((code !== 429 && code !== 404) || i === models.length - 1) {
+      return { ok: false, error: 'Gagal memanggil Gemini Vision (' + code + ').' };
+    }
+  }
+  return { ok: false, error: 'Gagal memproses foto struk.' };
+}
+
 function replaceSheetRows(sheet, headers, rows) {
   sheet.clearContents();
   sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -250,15 +305,17 @@ function writeSnapshot(ss, data) {
 
   replaceSheetRows(
     ss.getSheetByName('Transaksi'),
-    ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'ID_Kategori', 'Kategori', 'ID_Dompet', 'Dompet', 'ID_Tujuan', 'Dompet_Tujuan', 'Nominal', 'Catatan', 'Diperbarui'],
+    ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'ID_Kategori', 'Kategori', 'ID_Dompet', 'Dompet', 'ID_Tujuan', 'Dompet_Tujuan', 'Nominal', 'Catatan', 'Diperbarui', 'Rincian_Barang'],
     transactions.map(function(tx) {
+      var itemsJson = '';
+      try { itemsJson = tx.items && tx.items.length ? JSON.stringify(tx.items) : ''; } catch (e) {}
       return [
         tx.id, tx.date, tx.time, tx.type,
         tx.title || '', tx.paymentMethod || '',
         tx.categoryId, catMap[tx.categoryId] || (tx.type === 'transfer' ? 'Transfer' : tx.categoryId),
         tx.walletId, walMap[tx.walletId] || tx.walletId,
         tx.toWalletId || '', tx.toWalletId ? (walMap[tx.toWalletId] || tx.toWalletId) : '',
-        Number(tx.amount || 0), tx.note || '', tx.updatedAt || ''
+        Number(tx.amount || 0), tx.note || '', tx.updatedAt || '', itemsJson
       ];
     })
   );
@@ -332,6 +389,13 @@ function sheetToObjects(sheet) {
 function readSnapshot(ss) {
   return {
     transactions: sheetToObjects(ss.getSheetByName('Transaksi')).map(function(r) {
+      var parsedItems = undefined;
+      if (r.Rincian_Barang) {
+        try {
+          var arr = JSON.parse(String(r.Rincian_Barang));
+          if (Array.isArray(arr) && arr.length > 0) parsedItems = arr;
+        } catch (e) {}
+      }
       return {
         id: String(r.ID),
         date: String(r.Tanggal).slice(0, 10),
@@ -344,6 +408,7 @@ function readSnapshot(ss) {
         toWalletId: r.ID_Tujuan ? String(r.ID_Tujuan) : undefined,
         amount: Number(r.Nominal || 0),
         note: String(r.Catatan || ''),
+        items: parsedItems,
         syncStatus: 'synced',
         updatedAt: String(r.Diperbarui || new Date().toISOString())
       };

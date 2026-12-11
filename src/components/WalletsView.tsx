@@ -14,6 +14,7 @@ import { Transaction, Wallet, WalletType } from '../types/finance';
 import { computeWalletBalance, formatIDR } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
+import { RupiahInput } from './RupiahInput';
 
 interface WalletsViewProps {
   wallets: Wallet[];
@@ -327,12 +328,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                 Saldo Awal (Rp)
               </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                required
+              <RupiahInput
                 value={singleInitialAmount}
-                onChange={(e) => setSingleInitialAmount(e.target.value.replace(/\D/g, ''))}
+                onChangeValue={setSingleInitialAmount}
+                placeholder="0"
                 className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base font-bold tabular-nums"
               />
             </div>
@@ -425,12 +424,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
                   <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                     Saldo Awal (Rp)
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
+                  <RupiahInput
                     value={initialBalance}
-                    onChange={(e) => setInitialBalance(e.target.value.replace(/\D/g, ''))}
-                    placeholder="100000"
+                    onChangeValue={setInitialBalance}
+                    placeholder="100.000"
                     className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
                   />
                 </div>
@@ -502,12 +499,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                 Jumlah Uang Asli Sekarang (Rp)
               </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                required
+              <RupiahInput
                 value={actualAmount}
-                onChange={(e) => setActualAmount(e.target.value.replace(/\D/g, ''))}
+                onChangeValue={setActualAmount}
+                placeholder="0"
                 className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base font-bold tabular-nums"
               />
             </div>

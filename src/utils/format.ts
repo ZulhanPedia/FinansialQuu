@@ -131,3 +131,26 @@ export function monthsRemaining(deadlineStr: string, fromDate = new Date()): num
   const diffMonths = (target.getFullYear() - fromDate.getFullYear()) * 12 + (target.getMonth() - fromDate.getMonth());
   return Math.max(1, diffMonths);
 }
+
+export function sanitizeRupiahDigits(raw: string, allowNegative = false): string {
+  const trimmed = raw.trim();
+  const isNeg = allowNegative && trimmed.startsWith('-');
+  let digits = trimmed.replace(/\D/g, '');
+  if (digits.length > 1) {
+    digits = digits.replace(/^0+/, '') || '0';
+  }
+  if (!digits && isNeg) return '-';
+  return `${isNeg ? '-' : ''}${digits}`;
+}
+
+export function formatRupiahInput(rawDigits: string, allowNegative = false): string {
+  if (!rawDigits) return '';
+  if (rawDigits === '-' && allowNegative) return '-';
+  const isNeg = allowNegative && rawDigits.startsWith('-');
+  const digits = rawDigits.replace(/\D/g, '');
+  if (!digits) return '';
+  const num = parseInt(digits, 10);
+  if (!Number.isFinite(num)) return '';
+  return `${isNeg ? '-' : ''}${num.toLocaleString('id-ID')}`;
+}
+

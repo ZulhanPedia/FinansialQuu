@@ -60,6 +60,7 @@ import {
   DebtRecord,
   FinanceState,
   MenuId,
+  ReceiptLineItem,
   RecurringItem,
   SavingsGoal,
   SyncConfig,
@@ -631,9 +632,6 @@ export function App() {
             ...prev.syncLogs,
           ].slice(0, 30),
         }));
-        if (!willResync) {
-          showToast('Berhasil sinkron ke Google Spreadsheet.');
-        }
       } else {
         setState((prev) => ({
           ...prev,
@@ -648,7 +646,9 @@ export function App() {
             ...prev.syncLogs,
           ].slice(0, 30),
         }));
-        showToast(res.error || 'Sinkronisasi gagal, data tetap aman di antrean.');
+        if (!overrideState) {
+          showToast(res.error || 'Sinkronisasi gagal, data tetap aman di antrean.');
+        }
       }
 
       if (pendingResyncRef.current) {
@@ -780,6 +780,7 @@ export function App() {
     date: string;
     time: string;
     note: string;
+    items?: ReceiptLineItem[];
   }) => {
     const nowIso = new Date().toISOString();
     const isEdit = Boolean(data.id);
@@ -797,6 +798,7 @@ export function App() {
       date: data.date,
       time: data.time,
       note: data.note,
+      items: data.items,
       syncStatus: 'pending',
       updatedAt: nowIso,
     };
@@ -2127,6 +2129,7 @@ export function App() {
         editing={quickModal.editing}
         categories={state.categories}
         wallets={state.wallets}
+        syncConfig={state.syncConfig}
         onOpenWallets={() => navigateTo('wallets')}
         onOpenCategories={() => navigateTo('categories')}
         onClose={() => setQuickModal({ open: false, editing: null })}

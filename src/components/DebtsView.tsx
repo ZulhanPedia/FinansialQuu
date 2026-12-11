@@ -4,6 +4,7 @@ import { DebtRecord, Wallet } from '../types/finance';
 import { formatIDR, formatShortDate } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
+import { RupiahInput } from './RupiahInput';
 
 interface DebtsViewProps {
   debts: DebtRecord[];
@@ -283,12 +284,11 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                   <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                     Total Nominal (Rp)
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
+                  <RupiahInput
                     required
                     value={totalAmount}
-                    onChange={(e) => setTotalAmount(e.target.value.replace(/\D/g, ''))}
+                    onChangeValue={setTotalAmount}
+                    placeholder="500.000"
                     className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
                   />
                 </div>
@@ -353,12 +353,11 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                   Nominal Dibayar / Diterima (Rp)
                 </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
+                <RupiahInput
                   required
                   value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value.replace(/\D/g, ''))}
+                  onChangeValue={setPayAmount}
+                  placeholder="100.000"
                   className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base font-bold tabular-nums"
                 />
               </div>

@@ -4,6 +4,7 @@ import { SavingsGoal, Wallet } from '../types/finance';
 import { formatIDR, formatShortDate, monthsRemaining } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
+import { RupiahInput } from './RupiahInput';
 
 interface SavingsGoalsViewProps {
   goals: SavingsGoal[];
@@ -349,16 +350,15 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
                   <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                     Jumlah Target (Rp)
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
+                  <RupiahInput
+                    allowNegative
                     required
                     value={targetAmount}
-                    onChange={(e) => {
-                      setTargetAmount(e.target.value.replace(/[^0-9-]/g, ''));
+                    onChangeValue={(v) => {
+                      setTargetAmount(v);
                       if (addError) setAddError(null);
                     }}
-                    placeholder="10000000"
+                    placeholder="10.000.000"
                     className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
                   />
                 </div>
@@ -366,14 +366,14 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
                   <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                     Tabungan Awal (Rp)
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
+                  <RupiahInput
+                    allowNegative
                     value={currentAmount}
-                    onChange={(e) => {
-                      setCurrentAmount(e.target.value.replace(/[^0-9-]/g, ''));
+                    onChangeValue={(v) => {
+                      setCurrentAmount(v);
                       if (addError) setAddError(null);
                     }}
+                    placeholder="0"
                     className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm tabular-nums"
                   />
                 </div>
@@ -467,16 +467,15 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
                 <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                   Jumlah Uang (Rp)
                 </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
+                <RupiahInput
+                  allowNegative
                   required
                   value={txAmount}
-                  onChange={(e) => {
-                    setTxAmount(e.target.value.replace(/[^0-9-]/g, ''));
+                  onChangeValue={(v) => {
+                    setTxAmount(v);
                     if (txError) setTxError(null);
                   }}
-                  placeholder="500000"
+                  placeholder="500.000"
                   className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base font-bold tabular-nums"
                 />
               </div>

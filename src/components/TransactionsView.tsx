@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { Category, Transaction, TransactionType, Wallet } from '../types/finance';
 import { formatDayGroupLabel, formatIDR } from '../utils/format';
 import { CategoryIcon } from './CategoryIcon';
@@ -29,6 +29,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [walletFilter, setWalletFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [expandedTxIds, setExpandedTxIds] = useState<Record<string, boolean>>({});
 
   const monthOptions = useMemo(() => {
     const set = new Set<string>();
@@ -50,13 +51,15 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         const toWal = t.toWalletId
           ? wallets.find((w) => w.id === t.toWalletId)?.name.toLowerCase() || ''
           : '';
+        const itemsText = (t.items || []).map((i) => i.name.toLowerCase()).join(' ');
         return (
           (t.title || '').toLowerCase().includes(q) ||
           (t.paymentMethod || '').toLowerCase().includes(q) ||
           t.note.toLowerCase().includes(q) ||
           cat.includes(q) ||
           wal.includes(q) ||
-          toWal.includes(q)
+          toWal.includes(q) ||
+          itemsText.includes(q)
         );
       })
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
@@ -215,86 +218,124 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         ? `Transfer ke ${toWallet?.name || 'Tabungan'}`
                         : tx.title || cat?.name || 'Transaksi';
 
+                    const hasItems = Array.isArray(tx.items) && tx.items.length > 0;
+                    const isExpanded = Boolean(expandedTxIds[tx.id]);
+
                     return (
-                      <div
-                        key={tx.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor:
-                                tx.type === 'transfer'
-                                  ? '#2563EB18'
-                                  : `${cat?.color || '#64748B'}18`,
-                              color:
-                                tx.type === 'transfer' ? '#2563EB' : cat?.color || '#64748B',
-                            }}
-                          >
-                            <CategoryIcon
-                              name={tx.type === 'transfer' ? 'transfer' : cat?.icon || 'coins'}
-                              className="w-5 h-5"
-                            />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                                {title}
+                      <div key={tx.id} className="px-4 py-3 space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor:
+                                  tx.type === 'transfer'
+                                    ? '#2563EB18'
+                                    : `${cat?.color || '#64748B'}18`,
+                                color:
+                                  tx.type === 'transfer' ? '#2563EB' : cat?.color || '#64748B',
+                              }}
+                            >
+                              <CategoryIcon
+                                name={tx.type === 'transfer' ? 'transfer' : cat?.icon || 'coins'}
+                                className="w-5 h-5"
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                                  {title}
+                                </p>
+                                {hasItems && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedTxIds((prev) => ({
+                                        ...prev,
+                                        [tx.id]: !prev[tx.id],
+                                      }))
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-[10px] font-semibold inline-flex items-center gap-0.5 shrink-0"
+                                  >
+                                    {tx.items!.length} barang
+                                    <ChevronDown
+                                      className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                    />
+                                  </button>
+                                )}
+                                {tx.paymentMethod && (
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold shrink-0">
+                                    {tx.paymentMethod}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                {tx.type === 'transfer' && toWallet
+                                  ? `${wallet?.name || '-'} → ${toWallet.name}`
+                                  : `${tx.title && cat ? `${cat.name} · ` : ''}${wallet?.name || '-'}`}
+                                {' · '}
+                                {tx.time}
+                                {tx.note ? ` · ${tx.note}` : ''}
                               </p>
-                              {tx.paymentMethod && (
-                                <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold shrink-0">
-                                  {tx.paymentMethod}
-                                </span>
-                              )}
                             </div>
-                            <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                              {tx.type === 'transfer' && toWallet
-                                ? `${wallet?.name || '-'} → ${toWallet.name}`
-                                : `${tx.title && cat ? `${cat.name} · ` : ''}${wallet?.name || '-'}`}
-                              {' · '}
-                              {tx.time}
-                              {tx.note ? ` · ${tx.note}` : ''}
-                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <p
+                                className={`text-sm font-bold tabular-nums ${
+                                  tx.type === 'income'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : tx.type === 'expense'
+                                      ? 'text-red-600 dark:text-red-400'
+                                      : 'text-blue-600 dark:text-blue-400'
+                                }`}
+                              >
+                                {hideBalances
+                                  ? '••••••'
+                                  : `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}${formatIDR(tx.amount)}`}
+                              </p>
+                              <p className="text-[11px] text-zinc-400">
+                                {tx.syncStatus === 'synced' ? 'Tersinkron' : 'Antre sync'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onEdit(tx)}
+                              aria-label="Edit transaksi"
+                              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(tx)}
+                              aria-label="Hapus transaksi"
+                              className="p-2 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="text-right">
-                            <p
-                              className={`text-sm font-bold tabular-nums ${
-                                tx.type === 'income'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : tx.type === 'expense'
-                                    ? 'text-red-600 dark:text-red-400'
-                                    : 'text-blue-600 dark:text-blue-400'
-                              }`}
-                            >
-                              {hideBalances
-                                ? '••••••'
-                                : `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}${formatIDR(tx.amount)}`}
-                            </p>
-                            <p className="text-[11px] text-zinc-400">
-                              {tx.syncStatus === 'synced' ? 'Tersinkron' : 'Antre sync'}
-                            </p>
+                        {hasItems && isExpanded && (
+                          <div className="ml-13 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-800 divide-y divide-zinc-200/60 dark:divide-zinc-700/60">
+                            {tx.items!.map((it, idx) => (
+                              <div
+                                key={it.id}
+                                className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="text-zinc-700 dark:text-zinc-300 truncate">
+                                  {idx + 1}. {it.qty > 1 ? `${it.qty}x ` : ''}
+                                  {it.name}
+                                </span>
+                                <span className="font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+                                  {hideBalances ? '••••' : formatIDR(it.price)}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onEdit(tx)}
-                            aria-label="Edit transaksi"
-                            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(tx)}
-                            aria-label="Hapus transaksi"
-                            className="p-2 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        )}
                       </div>
                     );
                   })}

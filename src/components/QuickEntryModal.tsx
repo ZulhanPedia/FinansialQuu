@@ -1,29 +1,36 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  ImagePlus,
   Loader2,
+  Plus,
   ScanLine,
+  Trash2,
   X,
 } from 'lucide-react';
-import { ReceiptScanOutput, scanReceiptOffline } from '../services/receiptScanner';
+import { ReceiptScanOutput, scanReceiptHybrid } from '../services/receiptScanner';
 import {
   Category,
+  ReceiptLineItem,
+  SyncConfig,
   Transaction,
   TransactionType,
   Wallet,
 } from '../types/finance';
-import { formatIDR, toHHMM, toISODate } from '../utils/format';
+import { formatIDR, generateId, toHHMM, toISODate } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CategoryIcon } from './CategoryIcon';
+import { RupiahInput } from './RupiahInput';
+
+type QuickEntryTab = 'expense' | 'income' | 'transfer' | 'receipt';
 
 interface QuickEntryModalProps {
   open: boolean;
   editing: Transaction | null;
   categories: Category[];
   wallets: Wallet[];
+  syncConfig?: SyncConfig;
   onOpenWallets?: () => void;
   onOpenCategories?: () => void;
   onClose: () => void;
@@ -39,6 +46,7 @@ interface QuickEntryModalProps {
     date: string;
     time: string;
     note: string;
+    items?: ReceiptLineItem[];
   }) => void;
 }
 
@@ -49,12 +57,13 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   editing,
   categories,
   wallets,
+  syncConfig,
   onOpenWallets,
   onOpenCategories,
   onClose,
   onSave,
 }) => {
-  const [type, setType] = useState<TransactionType>('expense');
+  const [activeTab, setActiveTab] = useState<QuickEntryTab>('expense');
   const [amountStr, setAmountStr] = useState('0');
   const [title, setTitle] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
@@ -64,10 +73,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [date, setDate] = useState(toISODate(new Date()));
   const [time, setTime] = useState(toHHMM(new Date()));
   const [note, setNote] = useState('');
+  const [receiptItems, setReceiptItems] = useState<ReceiptLineItem[]>([]);
   const [error, setError] = useState('');
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
-  // Receipt scanning state (Offline OCR)
+  // Receipt scanning state (Hybrid AI + Offline OCR)
   const [isScanning, setIsScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -75,7 +85,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [scanError, setScanError] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
   useModalBackHandler(open, onClose);
@@ -99,7 +108,9 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setScanError(null);
 
     if (editing) {
-      setType(editing.type);
+      const hasItems = Array.isArray(editing.items) && editing.items.length > 0;
+      const initialTab: QuickEntryTab = hasItems ? 'receipt' : editing.type;
+      setActiveTab(initialTab);
       setAmountStr(String(editing.amount));
       setTitle(editing.title || '');
       setPaymentMethod(editing.paymentMethod || '');
@@ -109,9 +120,10 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       setDate(editing.date);
       setTime(editing.time);
       setNote(editing.note);
+      setReceiptItems(hasItems ? editing.items!.map((it) => ({ ...it })) : []);
     } else {
       const now = new Date();
-      setType('expense');
+      setActiveTab('expense');
       setAmountStr('0');
       setTitle('');
       setPaymentMethod('');
@@ -123,22 +135,72 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       setDate(toISODate(now));
       setTime(toHHMM(now));
       setNote('');
+      setReceiptItems([]);
     }
   }, [open, editing, categories, wallets]);
 
+  const txType: TransactionType =
+    activeTab === 'income' ? 'income' : activeTab === 'transfer' ? 'transfer' : 'expense';
+
+  const itemsTotal = useMemo(
+    () => receiptItems.reduce((sum, it) => sum + Math.max(0, Math.round(it.price || 0)), 0),
+    [receiptItems]
+  );
+
   if (!open) return null;
 
-  const filteredCategories = categories.filter((c) => c.type === (type === 'income' ? 'income' : 'expense'));
+  const filteredCategories = categories.filter(
+    (c) => c.type === (txType === 'income' ? 'income' : 'expense')
+  );
   const numericAmount = parseInt(amountStr.replace(/\D/g, ''), 10) || 0;
 
-  const handleSwitchType = (nextType: TransactionType) => {
-    setType(nextType);
+  const handleSwitchTab = (nextTab: QuickEntryTab) => {
+    setActiveTab(nextTab);
     setError('');
-    if (nextType !== 'transfer') {
-      const firstMatch = categories.find((c) => c.type === nextType)?.id || '';
-      setCategoryId(firstMatch);
-    } else {
+    if (nextTab === 'transfer') {
       setCategoryId('transfer');
+    } else {
+      const targetCatType = nextTab === 'income' ? 'income' : 'expense';
+      const currentValid = categories.some(
+        (c) => c.id === categoryId && c.type === targetCatType
+      );
+      if (!currentValid) {
+        const firstMatch = categories.find((c) => c.type === targetCatType)?.id || '';
+        setCategoryId(firstMatch);
+      }
+    }
+  };
+
+  const syncAmountFromItems = (nextItems: ReceiptLineItem[]) => {
+    const sum = nextItems.reduce((acc, it) => acc + Math.max(0, Math.round(it.price || 0)), 0);
+    if (sum > 0) {
+      setAmountStr(String(sum));
+    }
+  };
+
+  const handleUpdateItem = (
+    id: string,
+    patch: Partial<Pick<ReceiptLineItem, 'name' | 'qty' | 'price'>>
+  ) => {
+    const next = receiptItems.map((it) => (it.id === id ? { ...it, ...patch } : it));
+    setReceiptItems(next);
+    if ('price' in patch) {
+      syncAmountFromItems(next);
+    }
+  };
+
+  const handleAddItem = () => {
+    setReceiptItems((prev) => [
+      ...prev,
+      { id: generateId('ri'), name: '', qty: 1, price: 0 },
+    ]);
+  };
+
+  const handleRemoveItem = (id: string) => {
+    const next = receiptItems.filter((it) => it.id !== id);
+    setReceiptItems(next);
+    if (next.length > 0) {
+      syncAmountFromItems(next);
     }
   };
 
@@ -149,23 +211,34 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setError('');
 
     try {
-      const { result, previewUrl } = await scanReceiptOffline(
+      const { result, previewUrl } = await scanReceiptHybrid(
         file,
         categories,
+        syncConfig,
         (msg) => setScanStatus(msg)
       );
       setReceiptPreview(previewUrl);
       setScanResult(result);
 
-      // Auto-fill form fields from scanned receipt
-      const nextType: TransactionType =
-        result.transactionType === 'income' ? 'income' : 'expense';
-      setType(nextType);
+      if (result.items && result.items.length > 0) {
+        setReceiptItems(result.items);
+      }
       if (result.amount > 0) {
         setAmountStr(String(result.amount));
+      } else if (result.items && result.items.length > 0) {
+        const sum = result.items.reduce((s, it) => s + it.price, 0);
+        if (sum > 0) setAmountStr(String(sum));
+      }
+      if (result.merchant && !title.trim()) {
+        setTitle(`Belanja ${result.merchant}`);
+      }
+      if (result.paymentMethod && !paymentMethod.trim()) {
+        setPaymentMethod(result.paymentMethod);
       }
       if (result.suggestedCategoryId) {
-        const matchedCat = categories.find((c) => c.id === result.suggestedCategoryId);
+        const matchedCat = categories.find(
+          (c) => c.id === result.suggestedCategoryId && c.type === 'expense'
+        );
         if (matchedCat) {
           setCategoryId(matchedCat.id);
         }
@@ -180,9 +253,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         setNote(result.note);
       }
     } catch (err) {
-      setScanError(
-        err instanceof Error ? err.message : 'Gagal membaca foto struk.'
-      );
+      setScanError(err instanceof Error ? err.message : 'Gagal membaca foto struk.');
     } finally {
       setIsScanning(false);
       setScanStatus('');
@@ -239,7 +310,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       setError('Pilih dompet catatan terlebih dahulu.');
       return;
     }
-    if (type === 'transfer') {
+    if (txType === 'transfer') {
       if (!toWalletId || toWalletId === walletId) {
         setError('Pilih dompet tujuan yang berbeda dari dompet asal.');
         return;
@@ -249,26 +320,50 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       return;
     }
 
+    const cleanItems =
+      activeTab === 'receipt'
+        ? receiptItems
+            .map((it) => ({
+              ...it,
+              name: it.name.trim(),
+              qty: Math.max(1, Math.round(it.qty || 1)),
+              price: Math.max(0, Math.round(it.price || 0)),
+            }))
+            .filter((it) => Boolean(it.name))
+        : undefined;
+
+    const autoReceiptNote =
+      activeTab === 'receipt' && cleanItems && cleanItems.length > 0 && !note.trim()
+        ? cleanItems.map((it) => `${it.qty > 1 ? `${it.qty}x ` : ''}${it.name}`).join(', ')
+        : note.trim();
+
     onSave({
       id: editing?.id,
-      type,
+      type: txType,
       amount: numericAmount,
-      title: title.trim() || undefined,
+      title:
+        title.trim() ||
+        (activeTab === 'receipt' && scanResult?.merchant
+          ? `Belanja ${scanResult.merchant}`
+          : undefined),
       paymentMethod: paymentMethod.trim() || undefined,
-      categoryId: type === 'transfer' ? 'transfer' : categoryId,
+      categoryId: txType === 'transfer' ? 'transfer' : categoryId,
       walletId,
-      toWalletId: type === 'transfer' ? toWalletId : undefined,
+      toWalletId: txType === 'transfer' ? toWalletId : undefined,
       date,
       time,
-      note: note.trim(),
+      note: autoReceiptNote,
+      items: cleanItems && cleanItems.length > 0 ? cleanItems : undefined,
     });
 
     const label =
-      type === 'expense'
-        ? 'Catatan Pengeluaran Disimpan'
-        : type === 'income'
-          ? 'Catatan Pemasukan Disimpan'
-          : 'Catatan Pindah Saldo Disimpan';
+      activeTab === 'receipt'
+        ? 'Catatan Struk Disimpan (1 Transaksi)'
+        : txType === 'expense'
+          ? 'Catatan Pengeluaran Disimpan'
+          : txType === 'income'
+            ? 'Catatan Pemasukan Disimpan'
+            : 'Catatan Pindah Saldo Disimpan';
     setSavedBanner(label);
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
@@ -279,7 +374,10 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     }, 850);
   };
 
-  const engineLabel = 'OCR Offline (Lokal di Perangkat)';
+  const engineLabel =
+    scanResult?.engine === 'gemini_ai'
+      ? 'Gemini Vision AI'
+      : 'OCR Offline (Lokal di Perangkat)';
 
   return (
     <div
@@ -289,7 +387,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       aria-label="Catat Transaksi"
     >
       <div className="relative w-full sm:max-w-lg max-h-[94dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 overflow-hidden shadow-2xl border border-zinc-200 dark:border-zinc-800">
-        {/* Finder Frosted Sheet Header */}
+        {/* Header */}
         <div className="bg-zinc-100/90 dark:bg-zinc-800/80 border-b border-zinc-200 dark:border-zinc-800 px-5 pt-4 pb-5 shrink-0">
           <div className="flex items-center justify-between">
             <button
@@ -314,12 +412,17 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           </div>
 
           <div className="mt-3">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">Nominal Catatan (Rp)</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {activeTab === 'receipt' ? 'Total Belanja Struk (Rp)' : 'Nominal Catatan (Rp)'}
+            </p>
             <div className="mt-1">
               <input
                 type="text"
                 inputMode="numeric"
                 value={numericAmount === 0 ? '' : numericAmount.toLocaleString('id-ID')}
+                onFocus={() => {
+                  if (numericAmount === 0) setAmountStr('');
+                }}
                 onChange={(e) => {
                   const digits = e.target.value.replace(/\D/g, '');
                   setAmountStr(digits || '0');
@@ -346,19 +449,20 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
-          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo | Scan Struk */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
             {([
               { id: 'expense', label: 'Pengeluaran' },
               { id: 'income', label: 'Pemasukan' },
               { id: 'transfer', label: 'Pindah Saldo' },
+              { id: 'receipt', label: 'Scan Struk' },
             ] as const).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => handleSwitchType(tab.id)}
-                className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
-                  type === tab.id
+                onClick={() => handleSwitchTab(tab.id)}
+                className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap ${
+                  activeTab === tab.id
                     ? 'bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 shadow-xs'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900'
                 }`}
@@ -368,148 +472,247 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
             ))}
           </div>
 
-          {/* Scan Struk Offline Card */}
-          {type !== 'transfer' && (
-            <div className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-800/40 p-3.5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-7 h-7 rounded-lg bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 flex items-center justify-center shrink-0">
-                    <ScanLine className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                      Scan Struk Offline (OCR Lokal)
-                    </p>
-                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
-                      Baca nominal, tanggal, &amp; toko langsung di perangkat
-                    </p>
+          {/* Dedicated Scan Struk Tab */}
+          {activeTab === 'receipt' && (
+            <>
+              <div className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-800/40 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 flex items-center justify-center shrink-0">
+                      <ScanLine className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        Foto Struk Belanja
+                      </p>
+                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                        Baca barang, toko, &amp; total belanja otomatis
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Camera & Gallery Inputs */}
-              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={isScanning}
                   onClick={() => void handleOpenCamera()}
-                  className="h-10 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="w-full h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Camera className="w-4 h-4 shrink-0" />
-                  Foto Kamera
+                  {scanResult ? 'Foto Ulang Struk' : 'Foto Kamera'}
                 </button>
-                <button
-                  type="button"
-                  disabled={isScanning}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="h-10 px-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-800 dark:text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <ImagePlus className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
-                  Pilih Galeri
-                </button>
-              </div>
 
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              <input
-                ref={galleryInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
 
-              {/* Scanning Progress */}
-              {isScanning && (
-                <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-700 dark:text-blue-300">
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span className="font-medium truncate">
-                    {scanStatus || 'Memproses foto struk...'}
-                  </span>
-                </div>
-              )}
+                {isScanning && (
+                  <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-700 dark:text-blue-300">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span className="font-medium truncate">
+                      {scanStatus || 'Memproses foto struk...'}
+                    </span>
+                  </div>
+                )}
 
-              {/* Scan Error */}
-              {scanError && !isScanning && (
-                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 space-y-1">
-                  <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
-                    {scanError}
-                  </p>
-                </div>
-              )}
-
-              {/* Scan Result Preview & Summary */}
-              {scanResult && !isScanning && (
-                <div className="flex items-start gap-3 p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-900/70">
-                  {receiptPreview && (
-                    <img
-                      src={receiptPreview}
-                      alt="Pratinjau struk"
-                      className="w-12 h-16 rounded-lg object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
-                    />
-                  )}
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 truncate">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        {engineLabel}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScanResult(null);
-                          setReceiptPreview(null);
-                        }}
-                        aria-label="Hapus pratinjau struk"
-                        className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <p className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
-                      {scanResult.merchant ? `Toko: ${scanResult.merchant}` : 'Struk terdeteksi'}
-                      {scanResult.amount > 0 ? ` · ${formatIDR(scanResult.amount)}` : ' · Nominal belum terbaca'}
-                    </p>
-                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                      Periksa kolom di bawah sebelum menyimpan.
+                {scanError && !isScanning && (
+                  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
+                    <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
+                      {scanError}
                     </p>
                   </div>
+                )}
+
+                {scanResult && !isScanning && (
+                  <div className="flex items-start gap-3 p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-900/70">
+                    {receiptPreview && (
+                      <img
+                        src={receiptPreview}
+                        alt="Pratinjau struk"
+                        className="w-12 h-16 rounded-lg object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 truncate">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          {engineLabel}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScanResult(null);
+                            setReceiptPreview(null);
+                          }}
+                          aria-label="Hapus pratinjau struk"
+                          className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
+                        {scanResult.merchant ? `Toko: ${scanResult.merchant}` : 'Struk terdeteksi'}
+                        {scanResult.amount > 0
+                          ? ` · ${formatIDR(scanResult.amount)}`
+                          : ' · Periksa total di atas'}
+                      </p>
+                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                        {receiptItems.length > 0
+                          ? `${receiptItems.length} barang terbaca — edit di bawah jika ada harga kurang pas.`
+                          : 'Tambahkan rincian barang di bawah bila perlu.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Receipt Scanned Items List (replaces the large Category Icon Grid) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                      Daftar Barang Belanjaan ({receiptItems.length})
+                    </label>
+                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                      Tetap tersimpan sebagai 1 catatan di laporan dengan rincian barang ini
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddItem}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Barang
+                  </button>
                 </div>
-              )}
-            </div>
+
+                {receiptItems.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-800/30 text-center space-y-1">
+                    <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                      Belum ada barang dari struk
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Ketuk <strong>Foto Kamera</strong> di atas untuk scan struk, atau tekan <strong>+ Tambah Barang</strong> secara manual.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {receiptItems.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold text-zinc-400 w-5 text-center shrink-0 tabular-nums">
+                            {idx + 1}.
+                          </span>
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
+                            placeholder="Nama barang..."
+                            className="flex-1 h-9 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-medium text-zinc-900 dark:text-zinc-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item.id)}
+                            aria-label={`Hapus barang ${item.name || idx + 1}`}
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2 pl-7">
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[11px] text-zinc-500">Qty</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.qty}
+                              onChange={(e) =>
+                                handleUpdateItem(item.id, {
+                                  qty: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                })
+                              }
+                              className="w-14 h-9 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-semibold text-center tabular-nums text-zinc-900 dark:text-zinc-100"
+                            />
+                          </div>
+                          <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                            <span className="text-[11px] text-zinc-500 shrink-0">Rp</span>
+                            <RupiahInput
+                              value={String(item.price)}
+                              onChangeValue={(raw) =>
+                                handleUpdateItem(item.id, {
+                                  price: parseInt(raw.replace(/\D/g, ''), 10) || 0,
+                                })
+                              }
+                              placeholder="0"
+                              className="w-full h-9 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-right tabular-nums text-zinc-900 dark:text-zinc-100"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/70 text-xs">
+                      <span className="text-zinc-600 dark:text-zinc-400">
+                        Total rincian barang:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <strong className="text-zinc-900 dark:text-zinc-100 tabular-nums">
+                          {formatIDR(itemsTotal)}
+                        </strong>
+                        {itemsTotal > 0 && itemsTotal !== numericAmount && (
+                          <button
+                            type="button"
+                            onClick={() => setAmountStr(String(itemsTotal))}
+                            className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-semibold"
+                          >
+                            Pakai
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
-          {type === 'transfer' && (
+          {activeTab === 'transfer' && (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1">
               Hanya mencatat perpindahan uang Anda antar dompet pribadi (bukan pengiriman uang sungguhan).
             </p>
           )}
 
-          {/* Quick Nominal Chips */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            {QUICK_AMOUNTS.map((val) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => {
-                  setAmountStr(String(numericAmount + val));
-                  setError('');
-                }}
-                className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-blue-950/50 whitespace-nowrap shrink-0 tabular-nums"
-              >
-                +{formatIDR(val, true)}
-              </button>
-            ))}
-          </div>
+          {/* Quick Nominal Chips (for expense / income / transfer) */}
+          {activeTab !== 'receipt' && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {QUICK_AMOUNTS.map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => {
+                    setAmountStr(String(numericAmount + val));
+                    setError('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-blue-950/50 whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  +{formatIDR(val, true)}
+                </button>
+              ))}
+            </div>
+          )}
 
-          {/* Category Grid (hidden on Pindah Saldo) */}
-          {type !== 'transfer' ? (
+          {/* Category Grid (ONLY on Pengeluaran & Pemasukan tabs) */}
+          {(activeTab === 'expense' || activeTab === 'income') && (
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                 Pilih Kategori
@@ -517,7 +720,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               {filteredCategories.length === 0 ? (
                 <div className="p-3.5 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/40 flex items-center justify-between gap-3">
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    Belum ada kategori {type === 'income' ? 'pemasukan' : 'pengeluaran'}.
+                    Belum ada kategori {txType === 'income' ? 'pemasukan' : 'pengeluaran'}.
                   </p>
                   {onOpenCategories && (
                     <button
@@ -568,7 +771,10 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 </div>
               )}
             </div>
-          ) : (
+          )}
+
+          {/* Transfer Destination Wallet */}
+          {activeTab === 'transfer' && (
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                 Catat Masuk ke Dompet Tujuan
@@ -587,43 +793,105 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
             </div>
           )}
 
-          {/* Wallet & Date/Time */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
-                {type === 'transfer' ? 'Dari Catatan Dompet' : 'Dompet / Rekening'}
-              </label>
-              {wallets.length === 0 ? (
-                <div className="h-11 px-3 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-between gap-2">
-                  <span className="text-xs text-zinc-500 truncate">Belum ada dompet</span>
-                  {onOpenWallets && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenWallets();
-                      }}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap"
-                    >
-                      + Buat
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <select
-                  value={walletId}
-                  onChange={(e) => setWalletId(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
-                >
-                  {wallets.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              )}
+          {/* Compact Category Select in Scan Struk Mode */}
+          {activeTab === 'receipt' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+                  Kategori Pengeluaran
+                </label>
+                {filteredCategories.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-2">Belum ada kategori</p>
+                ) : (
+                  <select
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
+                  >
+                    {filteredCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+                  Dompet / Rekening
+                </label>
+                {wallets.length === 0 ? (
+                  <div className="h-11 px-3 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-between gap-2">
+                    <span className="text-xs text-zinc-500 truncate">Belum ada dompet</span>
+                    {onOpenWallets && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenWallets();
+                        }}
+                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap"
+                      >
+                        + Buat
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <select
+                    value={walletId}
+                    onChange={(e) => setWalletId(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
+                  >
+                    {wallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+          )}
+
+          {/* Wallet & Date/Time (standard for Pengeluaran / Pemasukan / Transfer; date/time only for receipt) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {activeTab !== 'receipt' && (
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
+                  {activeTab === 'transfer' ? 'Dari Catatan Dompet' : 'Dompet / Rekening'}
+                </label>
+                {wallets.length === 0 ? (
+                  <div className="h-11 px-3 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-between gap-2">
+                    <span className="text-xs text-zinc-500 truncate">Belum ada dompet</span>
+                    {onOpenWallets && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenWallets();
+                        }}
+                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap"
+                      >
+                        + Buat
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <select
+                    value={walletId}
+                    onChange={(e) => setWalletId(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
+                  >
+                    {wallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+            <div className={`grid grid-cols-2 gap-2 ${activeTab === 'receipt' ? 'sm:col-span-2' : ''}`}>
               <div>
                 <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
                   Tanggal
@@ -650,17 +918,17 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           </div>
 
           {/* Title & Payment Method */}
-          {type !== 'transfer' && (
+          {activeTab !== 'transfer' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
-                  Judul (Opsional)
+                  {activeTab === 'receipt' ? 'Toko / Judul (Opsional)' : 'Judul (Opsional)'}
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Contoh: Minum kopi"
+                  placeholder={activeTab === 'receipt' ? 'Contoh: Indomaret, Alfamart' : 'Contoh: Minum kopi'}
                   className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
                 />
               </div>
@@ -688,7 +956,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Contoh: bersama ridwan, atau hasil scan struk..."
+              placeholder={
+                activeTab === 'receipt'
+                  ? 'Catatan tambahan belanja...'
+                  : 'Contoh: bersama ridwan, atau keterangan lain...'
+              }
               className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
             />
           </div>

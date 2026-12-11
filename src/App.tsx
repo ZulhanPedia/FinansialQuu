@@ -831,7 +831,8 @@ export function App() {
 
   const handleQuickCommandSave = (
     parsed: ParsedQuickCommand,
-    overrideWalletId?: string
+    overrideWalletId?: string,
+    overrideToWalletId?: string
   ) => {
     if (parsed.kind === 'initial_balance') {
       if (!parsed.valid || parsed.amount <= 0) return;
@@ -880,6 +881,107 @@ export function App() {
     const now = new Date();
     const nowIso = now.toISOString();
     const txId = generateId('tx');
+
+    if (parsed.type === 'transfer') {
+      if (!parsed.valid || parsed.amount <= 0) return;
+
+      let blockedSameWallet = false;
+      setState((prev) => {
+        let nextWallets = prev.wallets;
+
+        const resolveOrCreateWallet = (
+          explicitId: string | undefined,
+          suggested: ParsedQuickCommand['suggestedWallet']
+        ): string => {
+          if (explicitId) {
+            const exists = nextWallets.find((w) => w.id === explicitId);
+            if (exists) return exists.id;
+          }
+          if (suggested) {
+            const byName = nextWallets.find(
+              (w) => w.name.trim().toLowerCase() === suggested.name.trim().toLowerCase()
+            );
+            if (byName) return byName.id;
+            const created: Wallet = {
+              id: generateId('w'),
+              name: suggested.name,
+              type: suggested.type,
+              initialBalance: 0,
+              excludeFromSpendable: false,
+              color: suggested.color,
+              note: 'Dibuat otomatis dari Catat Cepat',
+            };
+            nextWallets = [...nextWallets, created];
+            return created.id;
+          }
+          return '';
+        };
+
+        let sourceWalletId = resolveOrCreateWallet(
+          overrideWalletId || parsed.matchedWalletId,
+          parsed.suggestedWallet
+        );
+        if (!sourceWalletId) {
+          sourceWalletId = nextWallets[0]?.id || '';
+        }
+
+        let destWalletId = resolveOrCreateWallet(
+          overrideToWalletId || parsed.toWalletId,
+          parsed.suggestedToWallet
+        );
+        if (!destWalletId) {
+          destWalletId = nextWallets.find((w) => w.id !== sourceWalletId)?.id || '';
+        }
+
+        if (!sourceWalletId || !destWalletId || sourceWalletId === destWalletId) {
+          blockedSameWallet = true;
+          return prev;
+        }
+
+        const fromName = nextWallets.find((w) => w.id === sourceWalletId)?.name || 'Asal';
+        const toName = nextWallets.find((w) => w.id === destWalletId)?.name || 'Tujuan';
+
+        const newTx: Transaction = {
+          id: txId,
+          type: 'transfer',
+          amount: parsed.amount,
+          title: parsed.title || `Pindah Saldo ${fromName} → ${toName}`,
+          paymentMethod: `${fromName} → ${toName}`,
+          categoryId: 'transfer',
+          walletId: sourceWalletId,
+          toWalletId: destWalletId,
+          date: toISODate(now),
+          time: toHHMM(now),
+          note: parsed.note,
+          syncStatus: 'pending',
+          updatedAt: nowIso,
+        };
+
+        const queueItem = {
+          id: generateId('sq'),
+          action: 'upsert_transaction' as const,
+          entityId: txId,
+          label: `Pindah Saldo: ${fromName} → ${toName} (${formatIDR(parsed.amount)})`,
+          createdAt: nowIso,
+        };
+
+        return {
+          ...prev,
+          wallets: nextWallets,
+          transactions: [newTx, ...prev.transactions],
+          syncQueue: [queueItem, ...prev.syncQueue],
+        };
+      });
+
+      if (blockedSameWallet) {
+        showToast('Pilih dua dompet yang berbeda untuk pindah saldo.');
+        return;
+      }
+
+      setAutoSyncTick((n) => n + 1);
+      showToast(`${parsed.title || 'Pindah Saldo'} (${formatIDR(parsed.amount)}) dicatat.`);
+      return;
+    }
 
     setState((prev) => {
       let nextWallets = prev.wallets;
@@ -938,7 +1040,7 @@ export function App() {
           const newCat: Category = {
             id: generateId('cat'),
             name: parsed.suggestedCategory.name,
-            type: parsed.type,
+            type: parsed.type === 'income' ? 'income' : 'expense',
             icon: parsed.suggestedCategory.icon,
             color: parsed.suggestedCategory.color,
           };

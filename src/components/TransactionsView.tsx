@@ -47,12 +47,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         if (!q) return true;
         const cat = categories.find((c) => c.id === t.categoryId)?.name.toLowerCase() || '';
         const wal = wallets.find((w) => w.id === t.walletId)?.name.toLowerCase() || '';
+        const toWal = t.toWalletId
+          ? wallets.find((w) => w.id === t.toWalletId)?.name.toLowerCase() || ''
+          : '';
         return (
           (t.title || '').toLowerCase().includes(q) ||
           (t.paymentMethod || '').toLowerCase().includes(q) ||
           t.note.toLowerCase().includes(q) ||
           cat.includes(q) ||
-          wal.includes(q)
+          wal.includes(q) ||
+          toWal.includes(q)
         );
       })
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
@@ -245,8 +249,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                               )}
                             </div>
                             <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                              {tx.title && cat ? `${cat.name} · ` : ''}
-                              {wallet?.name || '-'} · {tx.time}
+                              {tx.type === 'transfer' && toWallet
+                                ? `${wallet?.name || '-'} → ${toWallet.name}`
+                                : `${tx.title && cat ? `${cat.name} · ` : ''}${wallet?.name || '-'}`}
+                              {' · '}
+                              {tx.time}
                               {tx.note ? ` · ${tx.note}` : ''}
                             </p>
                           </div>

@@ -25,6 +25,7 @@ import {
   SavingsGoal,
   SyncConfig,
   Transaction,
+  TransactionType,
   Wallet,
 } from '../types/finance';
 import { computeWalletBalance, formatIDR, formatShortDate, getCycleRange } from '../utils/format';
@@ -47,7 +48,11 @@ interface DashboardViewProps {
   onToggleHideBalances: () => void;
   onNavigate: (menu: MenuId) => void;
   onQuickAdd: () => void;
-  onQuickCommandSave: (parsed: ParsedQuickCommand, overrideWalletId?: string) => void;
+  onQuickCommandSave: (
+    parsed: ParsedQuickCommand,
+    overrideWalletId?: string,
+    overrideToWalletId?: string
+  ) => void;
   onEditTransaction: (tx: Transaction) => void;
   onQuickSync: () => void;
 }
@@ -74,8 +79,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [heroChartMode, setHeroChartMode] = useState<'expense' | 'income'>('expense');
   const [quickInput, setQuickInput] = useState('');
-  const [forcedType, setForcedType] = useState<'expense' | 'income' | undefined>(undefined);
+  const [forcedType, setForcedType] = useState<TransactionType | undefined>(undefined);
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
+  const [selectedToWalletId, setSelectedToWalletId] = useState<string>('');
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
   const [aiParsedOverride, setAiParsedOverride] = useState<{
     input: string;
@@ -93,7 +99,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const parsedCommand = useMemo(() => {
     if (aiParsedOverride && aiParsedOverride.input === quickInput.trim()) {
       if (forcedType && aiParsedOverride.result.kind === 'transaction') {
-        return { ...aiParsedOverride.result, type: forcedType };
+        const nextTitle =
+          forcedType === 'transfer' && aiParsedOverride.result.type !== 'transfer'
+            ? aiParsedOverride.result.title || 'Pindah Saldo'
+            : aiParsedOverride.result.title;
+        return { ...aiParsedOverride.result, type: forcedType, title: nextTitle };
       }
       return aiParsedOverride.result;
     }
@@ -116,6 +126,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setSelectedWalletId('');
     }
   }, [parsedCommand.matchedWalletId, parsedCommand.suggestedWallet, wallets]);
+
+  useEffect(() => {
+    if (parsedCommand.type !== 'transfer') {
+      setSelectedToWalletId('');
+      return;
+    }
+    if (parsedCommand.toWalletId) {
+      setSelectedToWalletId(parsedCommand.toWalletId);
+    } else if (parsedCommand.suggestedToWallet) {
+      setSelectedToWalletId('');
+    } else {
+      const fromId = parsedCommand.matchedWalletId || wallets[0]?.id || '';
+      const other = wallets.find((w) => w.id !== fromId) || wallets[0];
+      setSelectedToWalletId(other?.id || '');
+    }
+  }, [
+    parsedCommand.type,
+    parsedCommand.toWalletId,
+    parsedCommand.suggestedToWallet,
+    parsedCommand.matchedWalletId,
+    wallets,
+  ]);
 
   const handleAnalyzeWithAi = async () => {
     const trimmed = quickInput.trim();
@@ -143,11 +175,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!parsedCommand.valid) return;
-    onQuickCommandSave(parsedCommand, selectedWalletId || parsedCommand.matchedWalletId);
+    const fromId = selectedWalletId || parsedCommand.matchedWalletId;
+    const toId = selectedToWalletId || parsedCommand.toWalletId;
+    if (parsedCommand.type === 'transfer' && fromId && toId && fromId === toId) {
+      setAiError('Dompet asal dan tujuan harus berbeda untuk pindah saldo.');
+      return;
+    }
+    onQuickCommandSave(parsedCommand, fromId, toId);
     setQuickFeedback(
       parsedCommand.kind === 'initial_balance'
         ? `${parsedCommand.title} diatur ke ${formatIDR(parsedCommand.amount)}.`
-        : `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) tercatat.`
+        : parsedCommand.type === 'transfer'
+          ? `Saldo ${formatIDR(parsedCommand.amount)} dipindahkan.`
+          : `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) tercatat.`
     );
     setQuickInput('');
     setForcedType(undefined);
@@ -386,23 +426,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setForcedType(parsedCommand.type === 'expense' ? 'income' : 'expense')
+                          setForcedType(
+                            parsedCommand.type === 'expense'
+                              ? 'income'
+                              : parsedCommand.type === 'income'
+                                ? 'transfer'
+                                : 'expense'
+                          )
                         }
-                        title="Ketuk untuk ubah Pemasukan / Pengeluaran"
+                        title="Ketuk untuk ubah Pengeluaran / Pemasukan / Pindah Saldo"
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                           parsedCommand.type === 'income'
                             ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
+                            : parsedCommand.type === 'transfer'
+                              ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
+                              : 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
                         }`}
                       >
-                        {parsedCommand.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ⇄
+                        {parsedCommand.type === 'income'
+                          ? 'Pemasukan'
+                          : parsedCommand.type === 'transfer'
+                            ? 'Pindah Saldo'
+                            : 'Pengeluaran'}{' '}
+                        ⇄
                       </button>
 
                       <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
                         {parsedCommand.title || 'Tanpa Judul'}
                       </span>
 
-                      {parsedCommand.paymentMethod && (
+                      {parsedCommand.paymentMethod && parsedCommand.type !== 'transfer' && (
                         <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-semibold">
                           Metode: {parsedCommand.paymentMethod}
                         </span>
@@ -413,22 +466,67 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       className={`text-sm font-extrabold tabular-nums ${
                         parsedCommand.type === 'income'
                           ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-red-600 dark:text-red-400'
+                          : parsedCommand.type === 'transfer'
+                            ? 'text-blue-600 dark:text-blue-400'
+                            : 'text-red-600 dark:text-red-400'
                       }`}
                     >
-                      {parsedCommand.type === 'income' ? '+' : '-'}
+                      {parsedCommand.type === 'income'
+                        ? '+'
+                        : parsedCommand.type === 'expense'
+                          ? '-'
+                          : ''}
                       {formatIDR(parsedCommand.amount)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span>
-                        Kategori:{' '}
-                        <strong className="text-zinc-800 dark:text-zinc-200">
-                          {matchedCatObj?.name || `${parsedCommand.suggestedCategory.name} (otomatis)`}
-                        </strong>
-                      </span>
+                  {parsedCommand.type === 'transfer' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-zinc-500">Dari:</span>
+                          <select
+                            value={selectedWalletId}
+                            onChange={(e) => setSelectedWalletId(e.target.value)}
+                            aria-label="Pilih dompet asal untuk Pindah Saldo"
+                            className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                          >
+                            {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
+                              <option value="">
+                                {parsedCommand.suggestedWallet.name} (otomatis dibuat)
+                              </option>
+                            )}
+                            {wallets.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <span className="text-zinc-400" aria-hidden="true">
+                          →
+                        </span>
+                        <label className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-zinc-500">Ke:</span>
+                          <select
+                            value={selectedToWalletId}
+                            onChange={(e) => setSelectedToWalletId(e.target.value)}
+                            aria-label="Pilih dompet tujuan untuk Pindah Saldo"
+                            className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                          >
+                            {parsedCommand.suggestedToWallet && !parsedCommand.toWalletId && (
+                              <option value="">
+                                {parsedCommand.suggestedToWallet.name} (otomatis dibuat)
+                              </option>
+                            )}
+                            {wallets.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                       {parsedCommand.note && (
                         <span>
                           Catatan:{' '}
@@ -438,34 +536,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
                       )}
                     </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-zinc-500">Dompet:</span>
-                      {wallets.length > 0 || parsedCommand.suggestedWallet ? (
-                        <select
-                          value={selectedWalletId}
-                          onChange={(e) => setSelectedWalletId(e.target.value)}
-                          aria-label="Pilih dompet untuk Catat Cepat"
-                          className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
-                        >
-                          {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
-                            <option value="">
-                              {parsedCommand.suggestedWallet.name} (otomatis dibuat)
-                            </option>
-                          )}
-                          {wallets.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                          Tunai (otomatis dibuat)
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>
+                          Kategori:{' '}
+                          <strong className="text-zinc-800 dark:text-zinc-200">
+                            {matchedCatObj?.name || `${parsedCommand.suggestedCategory.name} (otomatis)`}
+                          </strong>
                         </span>
-                      )}
+                        {parsedCommand.note && (
+                          <span>
+                            Catatan:{' '}
+                            <strong className="text-zinc-800 dark:text-zinc-200">
+                              {parsedCommand.note}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-zinc-500">Dompet:</span>
+                        {wallets.length > 0 || parsedCommand.suggestedWallet ? (
+                          <select
+                            value={selectedWalletId}
+                            onChange={(e) => setSelectedWalletId(e.target.value)}
+                            aria-label="Pilih dompet untuk Catat Cepat"
+                            className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                          >
+                            {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
+                              <option value="">
+                                {parsedCommand.suggestedWallet.name} (otomatis dibuat)
+                              </option>
+                            )}
+                            {wallets.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                            Tunai (otomatis dibuat)
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </>
               )
             ) : (
@@ -747,8 +864,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                          {tx.title && cat ? `${cat.name} · ` : ''}
-                          {wallet?.name || '-'} · {formatShortDate(tx.date)}
+                          {tx.type === 'transfer' && toWallet
+                            ? `${wallet?.name || '-'} → ${toWallet.name}`
+                            : `${tx.title && cat ? `${cat.name} · ` : ''}${wallet?.name || '-'}`}
+                          {' · '}
+                          {formatShortDate(tx.date)}
                           {tx.note ? ` · ${tx.note}` : ''}
                         </p>
                       </div>

@@ -3,13 +3,19 @@ import { Category, CategoryIconName, TransactionType, Wallet } from '../types/fi
 export interface ParsedQuickCommand {
   kind: 'transaction' | 'initial_balance';
   valid: boolean;
-  type: 'expense' | 'income';
+  type: TransactionType;
   amount: number;
   title: string;
   note: string;
   paymentMethod: string;
   matchedWalletId: string;
   suggestedWallet?: {
+    name: string;
+    type: Wallet['type'];
+    color: string;
+  };
+  toWalletId?: string;
+  suggestedToWallet?: {
     name: string;
     type: Wallet['type'];
     color: string;
@@ -498,7 +504,11 @@ function detectPaymentMethod(
   if (!matchedRule) {
     for (const rule of PAYMENT_RULES) {
       const isAmbiguousWord =
-        rule.label === 'DANA' && /\bdana\s+(darurat|pensiun|simpanan|tabungan|sekolah|usaha)\b/i.test(working);
+        rule.label === 'DANA' &&
+        (/\bdana\s+(darurat|pensiun|simpanan|tabungan|sekolah|usaha)\b/i.test(working) ||
+          /\b(?:memindahkan|pindahkan|pindah|transfer|tf|kirim|tarik|ambil|setor|geser|mutasi)\s+dana\b/i.test(
+            working
+          ));
       const isTransferAction =
         rule.label === 'Transfer' && /^\s*(?:transfer|tf)\b/i.test(working);
       if (isAmbiguousWord || isTransferAction) continue;
@@ -705,12 +715,209 @@ function suggestCategory(
   };
 }
 
+interface ResolvedWalletRef {
+  walletId: string;
+  displayName: string;
+  suggested?: {
+    name: string;
+    type: Wallet['type'];
+    color: string;
+  };
+}
+
+function resolveWalletReference(
+  rawSegment: string,
+  wallets: Wallet[]
+): ResolvedWalletRef | null {
+  const cleaned = cleanSpaces(
+    rawSegment.replace(
+      /^(?:dari|ke|menuju|kepada|pakai|pake|via|lewat|dengan|menggunakan|rekening|dompet|saldo|akun|uang)\s+/gi,
+      ''
+    )
+  )
+    .replace(/\b(?:saya|aku|ku)\b/gi, '')
+    .trim();
+
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+
+  // 1. Check exact / close match in user's existing wallets first
+  const exactExisting = wallets.find((w) => w.name.trim().toLowerCase() === lower);
+  if (exactExisting) {
+    return { walletId: exactExisting.id, displayName: exactExisting.name };
+  }
+
+  // 2. Match known payment / bank / e-wallet brand rules
+  const matchedRule = PAYMENT_RULES.find(
+    (r) =>
+      r.label !== 'Transfer' &&
+      r.label !== 'QRIS' &&
+      !(r.label === 'DANA' && /\bdana\s+(darurat|pensiun|simpanan|tabungan|sekolah|usaha)\b/i.test(cleaned)) &&
+      r.pattern.test(cleaned)
+  );
+
+  if (matchedRule) {
+    const existingByRule = wallets.find((w) => {
+      const wLower = w.name.toLowerCase();
+      return matchedRule.walletHints.some((hint) => wLower.includes(hint));
+    });
+    if (existingByRule) {
+      return { walletId: existingByRule.id, displayName: existingByRule.name };
+    }
+    return {
+      walletId: '',
+      displayName: matchedRule.label,
+      suggested: {
+        name: matchedRule.label,
+        type: matchedRule.walletType || 'ewallet',
+        color: matchedRule.color || '#2563EB',
+      },
+    };
+  }
+
+  // 3. Partial match on user's custom wallet names
+  const partialExisting = wallets.find((w) => {
+    const wLower = w.name.trim().toLowerCase();
+    return (
+      wLower.includes(lower) ||
+      (wLower.length >= 3 && lower.includes(wLower))
+    );
+  });
+  if (partialExisting) {
+    return { walletId: partialExisting.id, displayName: partialExisting.name };
+  }
+
+  return null;
+}
+
+function splitTrailingNote(segment: string): { target: string; note: string } {
+  const m = segment.match(/^(.+?)\s+((?:untuk|buat|karena|catatan|note)\s+.+)$/i);
+  if (m) {
+    return { target: cleanSpaces(m[1]), note: cleanSpaces(m[2]) };
+  }
+  return { target: cleanSpaces(segment), note: '' };
+}
+
+function detectTransferCommand(
+  input: string,
+  wallets: Wallet[]
+): ParsedQuickCommand | null {
+  const amountRegex =
+    /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
+  const amountMatch = amountRegex.exec(input);
+  const amount = amountMatch ? parseAmountToken(amountMatch[2], amountMatch[3]) : 0;
+
+  const textWithoutAmount = cleanSpaces(
+    amountMatch
+      ? `${input.slice(0, amountMatch.index)} ${input.slice(amountMatch.index + amountMatch[0].length)}`
+      : input
+  );
+
+  let rawFrom = '';
+  let rawTo = '';
+  let extraNote = '';
+
+  // Pattern A: explicit "dari <src> ke/menuju/-> <dst>"
+  const dariKeMatch = textWithoutAmount.match(
+    /\bdari\s+(.+?)\s+(?:ke|menuju|kepada|->|→)\s+(.+)$/i
+  );
+  // Pattern B: transfer verb + "<src> ke/-> <dst>" (without "dari")
+  const verbKeMatch = !dariKeMatch
+    ? textWithoutAmount.match(
+        /^(?:memindahkan|pindahkan|pindah|transfer|tf|mutasi|kirim|geser|overbook)(?:\s+(?:saldo|uang|dana))?\s+(.+?)\s+(?:ke|menuju|kepada|->|→)\s+(.+)$/i
+      )
+    : null;
+  // Pattern C: "<src> -> <dst>" arrow syntax
+  const arrowMatch = !dariKeMatch && !verbKeMatch
+    ? textWithoutAmount.match(/^(.+?)\s*(?:->|→)\s*(.+)$/)
+    : null;
+  // Pattern D: "tarik tunai dari <src>" / "tarik tunai <src>"
+  const tarikTunaiMatch =
+    !dariKeMatch && !verbKeMatch && !arrowMatch
+      ? textWithoutAmount.match(
+          /^(?:tarik|ambil)\s+(?:uang\s+)?tunai\s+(?:dari\s+|di\s+|lewat\s+|via\s+)?(.+)$/i
+        )
+      : null;
+  // Pattern E: "setor tunai ke <dst>" / "setor tunai <dst>"
+  const setorTunaiMatch =
+    !dariKeMatch && !verbKeMatch && !arrowMatch && !tarikTunaiMatch
+      ? textWithoutAmount.match(/^setor\s+(?:uang\s+)?tunai\s+(?:ke\s+|masuk\s+|ke\s+rekening\s+)?(.+)$/i)
+      : null;
+  // Pattern F: "topup/isi saldo <dst> dari/pakai/via/lewat <src>"
+  const topupFromWalletMatch =
+    !dariKeMatch && !verbKeMatch && !arrowMatch && !tarikTunaiMatch && !setorTunaiMatch
+      ? textWithoutAmount.match(
+          /^(?:top\s*up|isi(?:\s+ulang)?\s+saldo)\s+([a-z0-9.'\s-]+?)\s+(?:dari|pakai|pake|via|lewat|dengan|menggunakan)\s+(.+)$/i
+        )
+      : null;
+
+  if (dariKeMatch) {
+    rawFrom = dariKeMatch[1];
+    const split = splitTrailingNote(dariKeMatch[2]);
+    rawTo = split.target;
+    extraNote = split.note;
+  } else if (verbKeMatch) {
+    rawFrom = verbKeMatch[1];
+    const split = splitTrailingNote(verbKeMatch[2]);
+    rawTo = split.target;
+    extraNote = split.note;
+  } else if (arrowMatch) {
+    rawFrom = arrowMatch[1];
+    const split = splitTrailingNote(arrowMatch[2]);
+    rawTo = split.target;
+    extraNote = split.note;
+  } else if (tarikTunaiMatch) {
+    const split = splitTrailingNote(tarikTunaiMatch[1]);
+    rawFrom = split.target;
+    rawTo = 'tunai';
+    extraNote = split.note;
+  } else if (setorTunaiMatch) {
+    const split = splitTrailingNote(setorTunaiMatch[1]);
+    rawFrom = 'tunai';
+    rawTo = split.target;
+    extraNote = split.note;
+  } else if (topupFromWalletMatch) {
+    rawTo = topupFromWalletMatch[1];
+    const split = splitTrailingNote(topupFromWalletMatch[2]);
+    rawFrom = split.target;
+    extraNote = split.note;
+  } else {
+    return null;
+  }
+
+  const fromRef = resolveWalletReference(rawFrom, wallets);
+  const toRef = resolveWalletReference(rawTo, wallets);
+  if (!fromRef || !toRef) return null;
+
+  const isSameWallet =
+    (fromRef.walletId && toRef.walletId && fromRef.walletId === toRef.walletId) ||
+    fromRef.displayName.trim().toLowerCase() === toRef.displayName.trim().toLowerCase();
+  if (isSameWallet) return null;
+
+  return {
+    kind: 'transaction',
+    valid: amount > 0,
+    type: 'transfer',
+    amount,
+    title: `Pindah Saldo ${fromRef.displayName} → ${toRef.displayName}`,
+    note: extraNote,
+    paymentMethod: `${fromRef.displayName} → ${toRef.displayName}`,
+    matchedWalletId: fromRef.walletId,
+    suggestedWallet: fromRef.suggested,
+    toWalletId: toRef.walletId,
+    suggestedToWallet: toRef.suggested,
+    matchedCategoryId: 'transfer',
+    suggestedCategory: { name: 'Pindah Saldo', icon: 'coins', color: '#2563EB' },
+  };
+}
+
 /**
  * Local rule-based Indonesian command parser (100% offline, zero AI / API key).
  * Examples:
  * - "minum kopi 5000 bersama ridwan" -> expense, 5000, title: "Minum kopi", note: "bersama ridwan"
  * - "andi beli kopi 10000 pakai qr" -> expense, 10000, title: "Andi beli kopi", paymentMethod: "QRIS", note: ""
  * - "terima gaji 5jt bulan desember" -> income, 5000000, title: "Terima gaji", note: "bulan desember"
+ * - "memindahkan dana dari seabank ke tunai 100.000" -> transfer, 100000, from: SeaBank, to: Tunai
  */
 export function parseQuickCommand(
   rawInput: string,
@@ -723,7 +930,7 @@ export function parseQuickCommand(
     return {
       kind: 'transaction',
       valid: false,
-      type: forcedType === 'income' ? 'income' : 'expense',
+      type: forcedType || 'expense',
       amount: 0,
       title: '',
       note: '',
@@ -736,7 +943,13 @@ export function parseQuickCommand(
 
   // 0. Check for "saldo awal <dompet> <nominal>" or "saldo <dompet> <nominal>" shortcut
   const saldoAwalMatch = input.match(/^(?:(?:atur|set)\s+)?saldo\s+(?:awal\s+)?(.+)$/i);
-  if (saldoAwalMatch && !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar)\b/i.test(saldoAwalMatch[1])) {
+  if (
+    saldoAwalMatch &&
+    !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar|pindah|memindahkan|pindahkan|mutasi|geser)\b/i.test(
+      saldoAwalMatch[1]
+    ) &&
+    !/\bdari\s+.+?\s+ke\b/i.test(saldoAwalMatch[1])
+  ) {
     const body = saldoAwalMatch[1];
     const amtRe = /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
     const mAmt = amtRe.exec(body);
@@ -779,6 +992,14 @@ export function parseQuickCommand(
     };
   }
 
+  // 0.5 Check for inter-wallet transfer ("pindah dana dari seabank ke tunai 100.000", "tarik tunai seabank 100rb", etc.)
+  if (!forcedType || forcedType === 'transfer') {
+    const transferParsed = detectTransferCommand(input, wallets);
+    if (transferParsed) {
+      return transferParsed;
+    }
+  }
+
   // 1. Detect payment method & strip its phrase cleanly
   const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
     input,
@@ -809,9 +1030,9 @@ export function parseQuickCommand(
     afterAmount = cleanSpaces(cleanedText.slice(matchEnd));
   }
 
-  // 4. Determine Income vs Expense
-  let detectedType: 'expense' | 'income' = 'expense';
-  if (forcedType === 'income' || forcedType === 'expense') {
+  // 4. Determine Income vs Expense vs Forced Transfer
+  let detectedType: TransactionType = 'expense';
+  if (forcedType === 'income' || forcedType === 'expense' || forcedType === 'transfer') {
     detectedType = forcedType;
   } else if (hasPlusPrefix) {
     detectedType = 'income';
@@ -862,6 +1083,25 @@ export function parseQuickCommand(
 
   title = cleanSpaces(title.replace(/\b(sebesar|senilai|seharga|harga|total)\s*$/i, ''));
   title = capitalizeFirst(title);
+
+  if (detectedType === 'transfer') {
+    const sourceId = matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || '');
+    const destWallet = wallets.find((w) => w.id !== sourceId) || wallets[0];
+    return {
+      kind: 'transaction',
+      valid: amount > 0,
+      type: 'transfer',
+      amount,
+      title: title || 'Pindah Saldo',
+      note,
+      paymentMethod,
+      matchedWalletId: sourceId,
+      suggestedWallet,
+      toWalletId: destWallet?.id || '',
+      matchedCategoryId: 'transfer',
+      suggestedCategory: { name: 'Pindah Saldo', icon: 'coins', color: '#2563EB' },
+    };
+  }
 
   // 6. Match category
   const { matchedCategoryId, suggestedCategory } = suggestCategory(

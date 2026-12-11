@@ -28,7 +28,7 @@ const VALID_ICONS: CategoryIconName[] = [
 
 interface RawGeminiParseData {
   kind?: 'transaction' | 'initial_balance';
-  type?: 'expense' | 'income';
+  type?: 'expense' | 'income' | 'transfer';
   amount?: number;
   title?: string;
   note?: string;
@@ -36,6 +36,9 @@ interface RawGeminiParseData {
   matchedWalletId?: string;
   suggestedWalletName?: string;
   suggestedWalletType?: Wallet['type'];
+  toWalletId?: string;
+  suggestedToWalletName?: string;
+  suggestedToWalletType?: Wallet['type'];
   matchedCategoryId?: string;
   suggestedCategoryName?: string;
   suggestedCategoryIcon?: string;
@@ -55,12 +58,15 @@ function normalizeGeminiPayload(
   categories: Category[],
   forcedType?: TransactionType
 ): ParsedQuickCommand {
-  const txType: 'expense' | 'income' =
-    forcedType === 'income' || forcedType === 'expense'
-      ? forcedType
+  const txType: TransactionType = forcedType
+    ? forcedType
+    : d.type === 'transfer'
+      ? 'transfer'
       : d.type === 'income'
         ? 'income'
-        : 'expense';
+        : d.type === 'expense'
+          ? 'expense'
+          : localFallback.type;
 
   const amount =
     Number.isFinite(Number(d.amount)) && Number(d.amount) > 0
@@ -71,9 +77,16 @@ function normalizeGeminiPayload(
     ? wallets.find((w) => w.id === d.matchedWalletId)
     : undefined;
 
-  const categoryExists = d.matchedCategoryId
-    ? categories.find((c) => c.id === d.matchedCategoryId && c.type === txType)
+  const toWalletExists = d.toWalletId
+    ? wallets.find((w) => w.id === d.toWalletId)
     : undefined;
+
+  const categoryExists =
+    txType === 'transfer'
+      ? undefined
+      : d.matchedCategoryId
+        ? categories.find((c) => c.id === d.matchedCategoryId && c.type === txType)
+        : undefined;
 
   const safeIcon: CategoryIconName = VALID_ICONS.includes(
     d.suggestedCategoryIcon as CategoryIconName
@@ -93,24 +106,53 @@ function normalizeGeminiPayload(
         })()
       : localFallback.suggestedWallet;
 
+  const suggestedToWallet =
+    txType === 'transfer'
+      ? !toWalletExists && d.suggestedToWalletName?.trim()
+        ? (() => {
+            const inferred = inferWalletMeta(
+              d.suggestedToWalletName.trim(),
+              d.suggestedToWalletType
+            );
+            return {
+              name: d.suggestedToWalletName.trim(),
+              type: inferred.type,
+              color: inferred.color,
+            };
+          })()
+        : localFallback.suggestedToWallet
+      : undefined;
+
+  const resolvedFromId = walletExists?.id || (suggestedWallet ? '' : localFallback.matchedWalletId);
+  const resolvedToId =
+    txType === 'transfer'
+      ? toWalletExists?.id || (suggestedToWallet ? '' : localFallback.toWalletId || '')
+      : undefined;
+
   const title = (d.title || '').trim() || localFallback.title;
 
   return {
     kind: d.kind === 'initial_balance' ? 'initial_balance' : 'transaction',
-    valid: amount > 0 && Boolean(title),
+    valid: amount > 0 && (txType === 'transfer' || Boolean(title)),
     type: txType,
     amount,
-    title,
+    title: title || (txType === 'transfer' ? 'Pindah Saldo' : ''),
     note: (d.note ?? '').trim(),
     paymentMethod: (d.paymentMethod ?? '').trim() || localFallback.paymentMethod,
-    matchedWalletId: walletExists?.id || (suggestedWallet ? '' : localFallback.matchedWalletId),
+    matchedWalletId: resolvedFromId,
     suggestedWallet,
-    matchedCategoryId: categoryExists?.id || localFallback.matchedCategoryId,
-    suggestedCategory: {
-      name: (d.suggestedCategoryName || '').trim() || localFallback.suggestedCategory.name,
-      icon: safeIcon,
-      color: txType === 'income' ? '#16A34A' : '#2563EB',
-    },
+    toWalletId: resolvedToId,
+    suggestedToWallet,
+    matchedCategoryId:
+      txType === 'transfer' ? 'transfer' : categoryExists?.id || localFallback.matchedCategoryId,
+    suggestedCategory:
+      txType === 'transfer'
+        ? { name: 'Pindah Saldo', icon: 'coins', color: '#2563EB' }
+        : {
+            name: (d.suggestedCategoryName || '').trim() || localFallback.suggestedCategory.name,
+            icon: safeIcon,
+            color: txType === 'income' ? '#16A34A' : '#2563EB',
+          },
   };
 }
 
@@ -135,7 +177,7 @@ async function tryAppsScriptGeminiBridge(
         action: 'gemini_parse',
         pin: syncConfig?.secretPin.trim() || '',
         text: trimmed,
-        forcedType: forcedType === 'income' || forcedType === 'expense' ? forcedType : undefined,
+        forcedType: forcedType || undefined,
         wallets: wallets.map((w) => ({ id: w.id, name: w.name, type: w.type })),
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
       }),
@@ -197,7 +239,7 @@ export async function parseQuickCommandWithGemini(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text: trimmed,
-        forcedType: forcedType === 'income' || forcedType === 'expense' ? forcedType : undefined,
+        forcedType: forcedType || undefined,
         wallets: wallets.map((w) => ({ id: w.id, name: w.name, type: w.type })),
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
       }),

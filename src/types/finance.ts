@@ -11,8 +11,7 @@ export type MenuId =
   | 'categories'
   | 'sync_center'
   | 'spreadsheet_setup'
-  | 'preferences'
-  | 'app_update';
+  | 'preferences';
 
 export type TransactionType = 'expense' | 'income' | 'transfer';
 export type WalletType = 'cash' | 'bank' | 'ewallet' | 'savings' | 'investment';

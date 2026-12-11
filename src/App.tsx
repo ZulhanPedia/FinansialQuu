@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
-  GitBranch,
   HandCoins,
   Home,
   LayoutGrid,
@@ -20,7 +19,6 @@ import {
   Wallet as WalletIcon,
 } from 'lucide-react';
 import { FinderTrafficLights } from './components/AppLogo';
-import { AppUpdateView } from './components/AppUpdateView';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { BudgetingView } from './components/BudgetingView';
 import { CategoriesView } from './components/CategoriesView';
@@ -65,7 +63,6 @@ import {
   SyncConfig,
   Transaction,
   TransactionType,
-  UpdateConfig,
   UpdateLogEntry,
   Wallet,
 } from './types/finance';
@@ -116,7 +113,6 @@ const SUB_MENUS: MenuId[] = [
   'sync_center',
   'spreadsheet_setup',
   'preferences',
-  'app_update',
 ];
 
 const MENU_TITLES: Record<MenuId, string> = {
@@ -133,7 +129,6 @@ const MENU_TITLES: Record<MenuId, string> = {
   sync_center: 'Google Sheets',
   spreadsheet_setup: 'Google Sheets',
   preferences: 'Pengaturan & PIN',
-  app_update: 'Update Aplikasi',
 };
 
 export function App() {
@@ -356,6 +351,8 @@ export function App() {
   const pendingResyncRef = useRef(false);
   const [dismissedBannerVersion, setDismissedBannerVersion] = useState<string | null>(null);
   const [bannerInstalling, setBannerInstalling] = useState(false);
+  const [bannerProgress, setBannerProgress] = useState(0);
+  const [showUpdateDetail, setShowUpdateDetail] = useState(false);
   const [walletOnboardingDismissed, setWalletOnboardingDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('fq_wallet_setup_dismissed_v1') === '1';
@@ -1438,11 +1435,10 @@ export function App() {
       ],
     },
     {
-      title: 'Cadangan & Update',
+      title: 'Cadangan & Pengaturan',
       items: [
         { id: 'sync_center', label: 'Google Sheets', Icon: FileSpreadsheet },
         { id: 'preferences', label: 'Pengaturan & PIN', Icon: ShieldCheck },
-        { id: 'app_update', label: 'Update Aplikasi', Icon: GitBranch },
       ],
     },
   ];
@@ -1519,15 +1515,6 @@ export function App() {
                         }`}
                       >
                         {state.syncQueue.length}
-                      </span>
-                    )}
-                    {id === 'app_update' && hasUpdateAvailable && (
-                      <span
-                        className={`text-[11px] font-bold ${
-                          active ? 'text-blue-100' : 'text-blue-600 dark:text-blue-400'
-                        }`}
-                      >
-                        Baru
                       </span>
                     )}
                   </button>
@@ -1654,69 +1641,105 @@ export function App() {
               <div
                 role="region"
                 aria-label="Pembaruan aplikasi tersedia"
-                className="sticky top-12 z-20 rounded-2xl bg-blue-600 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg border border-blue-500/70"
+                className="sticky top-12 z-20 rounded-2xl bg-blue-600 text-white px-4 py-3 space-y-2.5 shadow-lg border border-blue-500/70"
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold truncate">
-                    Pembaruan Tersedia: {state.updateConfig.latestRelease.name}
-                  </p>
-                  <p className="text-[11px] text-blue-100 truncate">
-                    Versi v{state.updateConfig.latestRelease.version} siap dipasang (terpasang v{state.updateConfig.currentVersion})
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {state.updateConfig.latestRelease.apkUrl && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate">
+                      Pembaruan Tersedia: {state.updateConfig.latestRelease.name}
+                    </p>
+                    <p className="text-[11px] text-blue-100 truncate">
+                      Versi v{state.updateConfig.latestRelease.version} siap dipasang (terpasang v
+                      {state.updateConfig.currentVersion})
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {state.updateConfig.latestRelease.apkUrl && (
+                      <button
+                        type="button"
+                        disabled={bannerInstalling}
+                        onClick={async () => {
+                          const rel = state.updateConfig.latestRelease;
+                          if (!rel?.apkUrl) return;
+                          setBannerInstalling(true);
+                          setBannerProgress(1);
+                          try {
+                            const res = await downloadAndInstallApk({
+                              apkUrl: rel.apkUrl,
+                              version: rel.version,
+                              onProgress: (pct) => setBannerProgress(pct),
+                            });
+                            addUpdateLog({
+                              fromVersion: state.updateConfig.currentVersion,
+                              toVersion: rel.version,
+                              releaseTitle: rel.name,
+                              notes: res.message,
+                              kind: 'download',
+                            });
+                            showToast(res.message);
+                          } catch (err) {
+                            const msg = err instanceof Error ? err.message : 'Gagal mengunduh APK.';
+                            showToast(msg);
+                          } finally {
+                            setBannerInstalling(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-90 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap tabular-nums"
+                      >
+                        {bannerInstalling ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        {bannerInstalling ? `Mengunduh ${bannerProgress}%` : 'Install Update'}
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      disabled={bannerInstalling}
-                      onClick={async () => {
-                        const rel = state.updateConfig.latestRelease;
-                        if (!rel?.apkUrl) return;
-                        setBannerInstalling(true);
-                        try {
-                          const res = await downloadAndInstallApk({
-                            apkUrl: rel.apkUrl,
-                            version: rel.version,
-                          });
-                          addUpdateLog({
-                            fromVersion: state.updateConfig.currentVersion,
-                            toVersion: rel.version,
-                            releaseTitle: rel.name,
-                            notes: res.message,
-                            kind: 'download',
-                          });
-                          showToast(res.message);
-                        } catch (err) {
-                          const msg = err instanceof Error ? err.message : 'Gagal mengunduh APK.';
-                          showToast(msg);
-                        } finally {
-                          setBannerInstalling(false);
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                      onClick={() => setShowUpdateDetail((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      {bannerInstalling ? 'Mengunduh...' : 'Install Update'}
+                      {showUpdateDetail ? 'Tutup Detail' : 'Detail'}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('app_update')}
-                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
-                  >
-                    Log &amp; Detail
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDismissedBannerVersion(state.updateConfig.latestRelease?.version || null)
-                    }
-                    className="px-2 py-1 text-xs text-blue-100 hover:text-white"
-                    aria-label="Tutup banner update"
-                  >
-                    ✕
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUpdateDetail(false);
+                        setDismissedBannerVersion(
+                          state.updateConfig.latestRelease?.version || null
+                        );
+                      }}
+                      className="px-2 py-1 text-xs text-blue-100 hover:text-white"
+                      aria-label="Tutup banner update"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
+
+                {bannerInstalling && (
+                  <div className="w-full space-y-1 pt-0.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-blue-100 tabular-nums">
+                      <span>Mengunduh file APK...</span>
+                      <span>{bannerProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-white/25 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-white transition-all duration-200"
+                        style={{ width: `${Math.max(2, bannerProgress)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {showUpdateDetail && (
+                  <div className="p-2.5 rounded-xl bg-blue-950/35 border border-white/15 text-[11px] text-blue-50 whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto">
+                    {formatCleanReleaseNotes(state.updateConfig.latestRelease.body)}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1817,7 +1840,6 @@ export function App() {
             <MoreMenuView
               pendingSyncCount={state.syncQueue.length}
               currentVersion={state.updateConfig.currentVersion}
-              hasUpdateAvailable={hasUpdateAvailable}
               onNavigate={navigateTo}
             />
           )}
@@ -2027,18 +2049,6 @@ export function App() {
                 }))
               }
               onLoadDemo={() => setState(DEMO_FINANCE_STATE)}
-            />
-          )}
-
-          {activeMenu === 'app_update' && (
-            <AppUpdateView
-              updateConfig={state.updateConfig}
-              updateLogs={state.updateLogs}
-              onUpdateConfig={(next: UpdateConfig) =>
-                setState((prev) => ({ ...prev, updateConfig: next }))
-              }
-              onAddUpdateLog={addUpdateLog}
-              onCheckNow={(overrideRepo) => checkGitHubUpdates(overrideRepo, false)}
             />
           )}
         </main>

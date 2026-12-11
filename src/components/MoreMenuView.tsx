@@ -3,7 +3,6 @@ import {
   CalendarClock,
   ChevronRight,
   FileSpreadsheet,
-  GitBranch,
   HandCoins,
   PieChart,
   ShieldCheck,
@@ -16,14 +15,12 @@ import { MenuId } from '../types/finance';
 interface MoreMenuViewProps {
   pendingSyncCount: number;
   currentVersion: string;
-  hasUpdateAvailable: boolean;
   onNavigate: (menu: MenuId) => void;
 }
 
 export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
   pendingSyncCount,
   currentVersion,
-  hasUpdateAvailable,
   onNavigate,
 }) => {
   const sections: {
@@ -78,7 +75,7 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
       ],
     },
     {
-      title: 'Sinkronisasi & Aplikasi',
+      title: 'Sinkronisasi & Pengaturan',
       items: [
         {
           id: 'sync_center',
@@ -92,13 +89,6 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
           label: 'Pengaturan & PIN',
           subtitle: 'PIN, tema, & backup data',
           Icon: ShieldCheck,
-        },
-        {
-          id: 'app_update',
-          label: 'Update Aplikasi',
-          subtitle: 'Cek versi & pembaruan',
-          Icon: GitBranch,
-          meta: hasUpdateAvailable ? 'Update tersedia' : `v${currentVersion}`,
         },
       ],
     },
@@ -153,6 +143,10 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
           </div>
         </section>
       ))}
+
+      <p className="text-center text-[11px] text-zinc-400 dark:text-zinc-500 pt-1 tabular-nums">
+        FinansialQuu v{currentVersion}
+      </p>
     </div>
   );
 };

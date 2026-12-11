@@ -5,11 +5,16 @@ import {
   CheckCircle2,
   Loader2,
   Plus,
+  PlugZap,
   ScanLine,
   Trash2,
   X,
 } from 'lucide-react';
-import { ReceiptScanOutput, scanReceiptHybrid } from '../services/receiptScanner';
+import {
+  ReceiptScanOutput,
+  scanReceiptHybrid,
+  testReceiptGeminiConnection,
+} from '../services/receiptScanner';
 import {
   Category,
   ReceiptLineItem,
@@ -78,6 +83,21 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   // Receipt scanning state (Hybrid AI + Offline OCR)
+  const hasSheetsBridge = Boolean(
+    syncConfig?.webAppUrl?.trim().startsWith('https://script.google.com/')
+  );
+  const [lockGeminiAi, setLockGeminiAi] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('fq_lock_gemini_scan');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return hasSheetsBridge;
+  });
+  const [testingApi, setTestingApi] = useState(false);
+  const [apiTestResult, setApiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -102,10 +122,20 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setSavedBanner(null);
     setError('');
     setIsScanning(false);
+    setTestingApi(false);
+    setApiTestResult(null);
     setScanStatus('');
     setReceiptPreview(null);
     setScanResult(null);
     setScanError(null);
+    try {
+      const savedLock = localStorage.getItem('fq_lock_gemini_scan');
+      if (savedLock === null) {
+        setLockGeminiAi(hasSheetsBridge);
+      }
+    } catch {
+      // ignore storage errors
+    }
 
     if (editing) {
       const hasItems = Array.isArray(editing.items) && editing.items.length > 0;
@@ -208,6 +238,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setIsScanning(true);
     setScanError(null);
     setScanResult(null);
+    setApiTestResult(null);
     setError('');
 
     try {
@@ -215,7 +246,8 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         file,
         categories,
         syncConfig,
-        (msg) => setScanStatus(msg)
+        (msg) => setScanStatus(msg),
+        { lockGeminiAi }
       );
       setReceiptPreview(previewUrl);
       setScanResult(result);
@@ -374,9 +406,20 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     }, 850);
   };
 
+  const handleTestReceiptApi = async () => {
+    setTestingApi(true);
+    setApiTestResult(null);
+    setScanError(null);
+    const res = await testReceiptGeminiConnection(syncConfig);
+    setTestingApi(false);
+    setApiTestResult({ ok: res.ok, message: res.message });
+  };
+
   const engineLabel =
     scanResult?.engine === 'gemini_ai'
-      ? `Gemini AI (${scanResult.modelUsed || 'gemini-3.5-flash-lite'})`
+      ? `Gemini AI (${scanResult.modelUsed || 'gemini-3.5-flash-lite'}${
+          scanResult.keyMode ? ` · ${scanResult.keyMode}` : ''
+        })`
       : 'OCR Offline (Lokal di Perangkat)';
 
   return (
@@ -475,7 +518,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           {/* Dedicated Scan Struk Tab */}
           {activeTab === 'receipt' && (
             <>
-              <div className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-800/40 p-3.5 space-y-3">
+              <div className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-800/40 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="w-8 h-8 rounded-lg bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -486,10 +529,26 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                         Foto Struk Belanja
                       </p>
                       <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
-                        Baca barang, toko, &amp; total belanja otomatis
+                        {hasSheetsBridge
+                          ? 'Gemini 3.5 Flash Lite (Google Sheets)'
+                          : 'Baca barang, toko, & total belanja'}
                       </p>
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={testingApi || isScanning}
+                    onClick={() => void handleTestReceiptApi()}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    {testingApi ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <PlugZap className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                    {testingApi ? 'Menguji...' : 'Tes API AI'}
+                  </button>
                 </div>
 
                 <button
@@ -502,6 +561,24 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   {scanResult ? 'Foto Ulang Struk' : 'Foto Kamera'}
                 </button>
 
+                <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={lockGeminiAi}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setLockGeminiAi(next);
+                      try {
+                        localStorage.setItem('fq_lock_gemini_scan', next ? '1' : '0');
+                      } catch {
+                        // ignore storage errors
+                      }
+                    }}
+                    className="w-3.5 h-3.5 accent-blue-600"
+                  />
+                  Kunci scan ke Gemini AI (nonaktifkan OCR acak jika AI gagal)
+                </label>
+
                 <input
                   ref={cameraInputRef}
                   type="file"
@@ -510,6 +587,18 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   onChange={handleFileChange}
                   className="hidden"
                 />
+
+                {apiTestResult && !isScanning && (
+                  <div
+                    className={`p-2.5 rounded-xl border text-[11px] leading-snug break-words [overflow-wrap:anywhere] ${
+                      apiTestResult.ok
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 font-semibold'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {apiTestResult.message}
+                  </div>
+                )}
 
                 {isScanning && (
                   <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-700 dark:text-blue-300">
@@ -522,7 +611,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
                 {scanError && !isScanning && (
                   <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
-                    <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed">
+                    <p className="text-xs text-red-700 dark:text-red-300 leading-relaxed break-words [overflow-wrap:anywhere]">
                       {scanError}
                     </p>
                   </div>
@@ -567,7 +656,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                           : 'Tambahkan rincian barang di bawah bila perlu.'}
                       </p>
                       {scanResult.engine === 'offline_ocr' && scanResult.aiFallbackReason && (
-                        <p className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 mt-1 leading-snug">
+                        <p className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 mt-1 leading-snug break-words [overflow-wrap:anywhere]">
                           Info AI: {scanResult.aiFallbackReason}
                         </p>
                       )}

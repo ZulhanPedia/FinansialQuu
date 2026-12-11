@@ -64,29 +64,29 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-            Transaksi Rutin & Tagihan
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            Transaksi Rutin &amp; Tagihan
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Jadwal gaji, kos, WiFi, atau cicilan rutin agar tidak lupa dicatat
+            Jadwal gaji, kos, WiFi, atau cicilan rutin
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowModal(true)}
-          className="px-4 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="px-3.5 py-2 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Tambah Jadwal
         </button>
       </div>
 
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {items.length === 0 && (
-          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
             Belum ada jadwal transaksi rutin. Tambahkan pengingat tagihan atau pemasukan bulanan Anda secara manual.
           </div>
         )}

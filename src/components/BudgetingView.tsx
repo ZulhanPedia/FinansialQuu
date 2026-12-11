@@ -67,10 +67,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
             Anggaran Bulanan
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -80,7 +80,7 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
         <button
           type="button"
           onClick={() => setShowModal(true)}
-          className="px-4 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="px-3.5 py-2 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Atur Anggaran
@@ -88,7 +88,7 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       </div>
 
       {/* Summary */}
-      <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Total Batas Anggaran</p>
           <p className="text-lg font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums mt-1">

@@ -148,11 +148,11 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-            Dompet & Rekening
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            Dompet &amp; Rekening
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
             Uang siap dipakai: {hideBalances ? '••••' : formatIDR(totalSpendable)} · Total semua:{' '}
@@ -163,7 +163,7 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowAdd(true)}
-            className="px-3.5 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="px-3.5 py-2 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             Tambah Dompet
@@ -172,17 +172,17 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
       </div>
 
       {/* Plain-language helper explaining how wallets work */}
-      <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-3.5 flex items-start gap-2.5 text-xs text-blue-900 dark:text-blue-200">
+      <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 p-3 flex items-start gap-2 text-xs text-blue-900 dark:text-blue-200">
         <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-        <p className="leading-relaxed">
-          Atur <strong>Dompet Digital</strong> (contoh: <strong>GoPay</strong>, <strong>SeaBank</strong>, <strong>Blu</strong>, <strong>DANA</strong>, <strong>ShopeePay</strong>) maupun <strong>Rekening Bank</strong> (contoh: <strong>BRI</strong>, <strong>BNI</strong>, <strong>BTN</strong>, <strong>Livin&apos;</strong>, <strong>BCA</strong>) beserta saldo awalnya. Saldo otomatis berkurang saat mencatat pengeluaran dan bertambah saat mencatat pemasukan.
+        <p className="leading-snug">
+          Atur <strong>Dompet Digital</strong> (GoPay, SeaBank, DANA, dll) dan <strong>Rekening Bank</strong> (BRI, BCA, BNI, dll). Saldo otomatis berubah saat Anda mencatat transaksi.
         </p>
       </div>
 
       {wallets.length === 0 ? (
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-8 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 flex items-center justify-center mx-auto">
-            <WalletIcon className="w-6 h-6" />
+        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-6 text-center space-y-2.5">
+          <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 flex items-center justify-center mx-auto">
+            <WalletIcon className="w-5 h-5" />
           </div>
           <div className="space-y-1">
             <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
@@ -195,21 +195,21 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowAdd(true)}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             Tambah Dompet Pertama
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {wallets.map((w) => {
             const current = computeWalletBalance(w, transactions);
             const stat = walletStats.get(w.id) || { inflow: 0, outflow: 0 };
             return (
               <div
                 key={w.id}
-                className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4"
+                className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">

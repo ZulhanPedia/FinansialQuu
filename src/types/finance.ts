@@ -161,6 +161,8 @@ export interface SyncConfig {
   webAppUrl: string;
   secretPin: string;
   spreadsheetUrl: string;
+  spreadsheetName?: string;
+  connectionVerified?: boolean;
   lastSyncAt: string | null;
   autoSyncOnSave: boolean;
 }

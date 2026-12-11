@@ -117,18 +117,18 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <div>
-        <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+        <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
           Pengaturan & PIN
         </h1>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Atur PIN kunci aplikasi, tanggal awal bulan, tampilan layar, dan cadangan data
+          Atur PIN kunci aplikasi, tanggal gajian, tampilan, dan cadangan
         </p>
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs font-medium text-blue-800 dark:text-blue-300">
+        <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs font-medium text-blue-800 dark:text-blue-300">
           {notice}
         </div>
       )}
@@ -136,13 +136,13 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
       {/* Profile, Payday & PIN */}
       <form
         onSubmit={handleSaveProfile}
-        className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4"
+        className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3"
       >
         <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
           Profil, Tanggal Awal Bulan & PIN
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
               Nama Pengguna
@@ -239,13 +239,13 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
       </form>
 
       {/* Theme */}
-      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-2.5">
         <div>
           <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-            Tema Tampilan (Default Mengikuti Sistem HP)
+            Tema Tampilan
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Mode Sistem otomatis menyesuaikan tema gelap atau terang pada perangkat Anda.
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Default mengikuti tema gelap/terang perangkat Anda.
           </p>
         </div>
         <div className="grid grid-cols-3 gap-2 max-w-md">
@@ -258,13 +258,13 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
               key={id}
               type="button"
               onClick={() => onUpdatePreferences({ ...preferences, theme: id })}
-              className={`h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+              className={`h-10 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                 preferences.theme === id
                   ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400'
                   : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-3.5 h-3.5" />
               {label}
             </button>
           ))}
@@ -272,26 +272,26 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
       </section>
 
       {/* Backup & Reset */}
-      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-4">
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
         <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-          Simpan Cadangan & Kelola Data
+          Simpan Cadangan &amp; Kelola Data
         </h2>
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handleExportJson}
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
           >
-            <Download className="w-4 h-4 text-blue-600" />
+            <Download className="w-3.5 h-3.5 text-blue-600" />
             Simpan File Cadangan
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
           >
-            <Upload className="w-4 h-4 text-blue-600" />
+            <Upload className="w-3.5 h-3.5 text-blue-600" />
             Kembalikan dari File
           </button>
           <input
@@ -305,18 +305,18 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
             Unduh Excel (CSV)
           </button>
         </div>
 
-        <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap gap-2.5">
+        <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setConfirmMode('empty')}
-            className="px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Hapus Semua Catatan
@@ -324,7 +324,7 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
           <button
             type="button"
             onClick={() => setConfirmMode('demo')}
-            className="px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold"
+            className="px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold"
           >
             Isi Contoh Data
           </button>

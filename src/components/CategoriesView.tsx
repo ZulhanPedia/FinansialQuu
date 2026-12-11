@@ -44,20 +44,20 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
             Kelola Kategori
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Sesuaikan kategori pemasukan & pengeluaran dengan gaya hidup Anda
+            Atur kategori pemasukan &amp; pengeluaran
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowAdd(true)}
-          className="px-4 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="px-3.5 py-2 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Kategori Baru

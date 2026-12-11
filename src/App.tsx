@@ -34,7 +34,6 @@ import { QuickEntryModal } from './components/QuickEntryModal';
 import { RecurringView } from './components/RecurringView';
 import { ReportsView } from './components/ReportsView';
 import { SavingsGoalsView } from './components/SavingsGoalsView';
-import { SpreadsheetSetupView } from './components/SpreadsheetSetupView';
 import { SyncCenterView } from './components/SyncCenterView';
 import { TransactionsView } from './components/TransactionsView';
 import { UserProfileModal } from './components/UserProfileModal';
@@ -131,8 +130,8 @@ const MENU_TITLES: Record<MenuId, string> = {
   recurring: 'Tagihan & Gaji Rutin',
   debts: 'Utang & Piutang',
   categories: 'Daftar Kategori',
-  sync_center: 'Simpan ke Google Sheets',
-  spreadsheet_setup: 'Hubungkan Google Sheets',
+  sync_center: 'Google Sheets',
+  spreadsheet_setup: 'Google Sheets',
   preferences: 'Pengaturan & PIN',
   app_update: 'Update Aplikasi',
 };
@@ -298,8 +297,9 @@ export function App() {
   }, []);
 
   const navigateTo = useCallback((nextMenu: MenuId) => {
+    const resolvedMenu: MenuId = nextMenu === 'spreadsheet_setup' ? 'sync_center' : nextMenu;
     const curr = activeMenuRef.current;
-    if (curr === nextMenu) return;
+    if (curr === resolvedMenu) return;
 
     if (typeof window !== 'undefined') {
       if (window.history.state?.fqModalId) {
@@ -308,28 +308,28 @@ export function App() {
       }
 
       const currIsSub = SUB_MENUS.includes(curr);
-      const nextIsSub = SUB_MENUS.includes(nextMenu);
+      const nextIsSub = SUB_MENUS.includes(resolvedMenu);
 
-      if (nextMenu === 'dashboard') {
+      if (resolvedMenu === 'dashboard') {
         window.history.replaceState({ fqMenu: 'dashboard' }, '');
       } else if (nextIsSub) {
         if (curr === 'dashboard') {
           window.history.pushState({ fqMenu: lastRootMenuRef.current || 'more' }, '');
         }
         if (!currIsSub) {
-          window.history.pushState({ fqMenu: nextMenu }, '');
+          window.history.pushState({ fqMenu: resolvedMenu }, '');
         } else {
-          window.history.pushState({ fqMenu: nextMenu }, '');
+          window.history.pushState({ fqMenu: resolvedMenu }, '');
         }
       } else if (curr === 'dashboard') {
-        window.history.pushState({ fqMenu: nextMenu }, '');
+        window.history.pushState({ fqMenu: resolvedMenu }, '');
       } else {
-        window.history.replaceState({ fqMenu: nextMenu }, '');
+        window.history.replaceState({ fqMenu: resolvedMenu }, '');
       }
     }
 
-    activeMenuRef.current = nextMenu;
-    setActiveMenuRaw(nextMenu);
+    activeMenuRef.current = resolvedMenu;
+    setActiveMenuRaw(resolvedMenu);
   }, []);
 
   const goBackFromSubMenu = useCallback(() => {
@@ -589,7 +589,7 @@ export function App() {
       const targetState = overrideState || stateRef.current;
       if (!targetState.syncConfig.webAppUrl.trim()) {
         if (!overrideState) {
-          navigateTo('spreadsheet_setup');
+          navigateTo('sync_center');
           showToast('Atur URL Google Apps Script terlebih dahulu.');
         }
         return;
@@ -714,7 +714,7 @@ export function App() {
 
   const handlePullSync = useCallback(async () => {
     if (!state.syncConfig.webAppUrl.trim()) {
-      navigateTo('spreadsheet_setup');
+      navigateTo('sync_center');
       return;
     }
     setIsSyncing(true);
@@ -1440,8 +1440,7 @@ export function App() {
     {
       title: 'Cadangan & Update',
       items: [
-        { id: 'sync_center', label: 'Simpan ke Google Sheets', Icon: RefreshCw },
-        { id: 'spreadsheet_setup', label: 'Hubungkan Google Sheets', Icon: FileSpreadsheet },
+        { id: 'sync_center', label: 'Google Sheets', Icon: FileSpreadsheet },
         { id: 'preferences', label: 'Pengaturan & PIN', Icon: ShieldCheck },
         { id: 'app_update', label: 'Update Aplikasi', Icon: GitBranch },
       ],
@@ -1490,7 +1489,7 @@ export function App() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 pb-6 space-y-5" aria-label="Menu Utama">
+        <nav className="flex-1 overflow-y-auto px-3 pb-6 space-y-4" aria-label="Menu Utama">
           {desktopNavGroups.map((group) => (
             <div key={group.title} className="space-y-0.5">
               <p className="px-2.5 mb-1 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
@@ -1503,7 +1502,7 @@ export function App() {
                     key={id}
                     type="button"
                     onClick={() => navigateTo(id)}
-                    className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                    className={`w-full min-h-[34px] px-2.5 py-1 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
                       active
                         ? 'bg-blue-600 text-white font-semibold'
                         : 'text-zinc-700 dark:text-zinc-300 font-medium hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80'
@@ -1992,21 +1991,13 @@ export function App() {
             />
           )}
 
-          {activeMenu === 'sync_center' && (
+          {(activeMenu === 'sync_center' || activeMenu === 'spreadsheet_setup') && (
             <SyncCenterView
               syncConfig={state.syncConfig}
               syncQueue={state.syncQueue}
-              syncLogs={state.syncLogs}
               isSyncing={isSyncing}
               onPushNow={() => handlePushSync()}
               onPullNow={handlePullSync}
-              onNavigate={navigateTo}
-            />
-          )}
-
-          {activeMenu === 'spreadsheet_setup' && (
-            <SpreadsheetSetupView
-              syncConfig={state.syncConfig}
               onSaveConfig={(next: SyncConfig) => {
                 setState((prev) => ({ ...prev, syncConfig: next }));
                 if (next.autoSyncOnSave && next.webAppUrl.trim()) {

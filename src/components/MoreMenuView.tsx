@@ -6,7 +6,6 @@ import {
   GitBranch,
   HandCoins,
   PieChart,
-  RefreshCw,
   ShieldCheck,
   Tags,
   Target,
@@ -27,7 +26,6 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
   hasUpdateAvailable,
   onNavigate,
 }) => {
-
   const sections: {
     title: string;
     items: {
@@ -39,72 +37,66 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
     }[];
   }[] = [
     {
-      title: 'Atur Keuangan Anda',
+      title: 'Atur Keuangan',
       items: [
-        {
-          id: 'savings',
-          label: 'Catatan Tabungan & Target',
-          subtitle: 'Catat target tabungan dan pantau perkembangannya',
-          Icon: Target,
-        },
         {
           id: 'wallets',
           label: 'Dompet & Rekening',
-          subtitle: 'Atur saldo awal GoPay, SeaBank, BRI, dan Tunai',
+          subtitle: 'Bank, dompet digital & Tunai',
           Icon: Wallet,
+        },
+        {
+          id: 'savings',
+          label: 'Tabungan & Target',
+          subtitle: 'Pantau target tabungan',
+          Icon: Target,
         },
         {
           id: 'budgeting',
           label: 'Batas Pengeluaran',
-          subtitle: 'Batasi belanja bulanan per kategori supaya tidak boros',
+          subtitle: 'Anggaran belanja bulanan',
           Icon: PieChart,
         },
         {
           id: 'recurring',
           label: 'Tagihan & Gaji Rutin',
-          subtitle: 'Pengingat gaji, kos, WiFi & tagihan bulanan',
+          subtitle: 'Jadwal pemasukan & tagihan',
           Icon: CalendarClock,
         },
         {
           id: 'debts',
           label: 'Utang & Piutang',
-          subtitle: 'Catat pinjaman dan pembayaran cicilan',
+          subtitle: 'Catat pinjaman & cicilan',
           Icon: HandCoins,
         },
         {
           id: 'categories',
           label: 'Daftar Kategori',
-          subtitle: 'Tambah atau atur kategori belanja dan pemasukan',
+          subtitle: 'Atur kategori transaksi',
           Icon: Tags,
         },
       ],
     },
     {
-      title: 'Cadangan, Keamanan & Update',
+      title: 'Sinkronisasi & Aplikasi',
       items: [
         {
           id: 'sync_center',
-          label: 'Simpan ke Google Sheets',
-          subtitle: 'Kirim atau ambil catatan keuangan dari Google Sheets',
-          Icon: RefreshCw,
-          meta: pendingSyncCount > 0 ? `${pendingSyncCount} belum dikirim` : 'Aman',
-        },
-        {
-          id: 'spreadsheet_setup',
-          label: 'Hubungkan Google Sheets',
-          subtitle: 'Cara menyambungkan aplikasi ke Google Sheets pribadi',
+          label: 'Google Sheets',
+          subtitle: 'Kirim, ambil data & atur koneksi',
           Icon: FileSpreadsheet,
+          meta: pendingSyncCount > 0 ? `${pendingSyncCount} belum kirim` : undefined,
         },
         {
           id: 'preferences',
           label: 'Pengaturan & PIN',
-          subtitle: 'Kunci PIN, tanggal awal bulan, tampilan & simpan cadangan',
+          subtitle: 'PIN, tema, & backup data',
           Icon: ShieldCheck,
         },
         {
           id: 'app_update',
           label: 'Update Aplikasi',
-          subtitle: 'Cek versi terbaru, lihat catatan & pasang pembaruan',
+          subtitle: 'Cek versi & pembaruan',
           Icon: GitBranch,
           meta: hasUpdateAvailable ? 'Update tersedia' : `v${currentVersion}`,
         },
@@ -113,17 +105,17 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <div>
-        <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Semua Menu</h1>
+        <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">Semua Menu</h1>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Pilih fitur untuk mencatat keuangan, menyimpan cadangan, atau memperbarui aplikasi
+          Kelola dompet, anggaran, Google Sheets &amp; pengaturan
         </p>
       </div>
 
       {sections.map((section) => (
-        <section key={section.title} className="space-y-2">
-          <h2 className="text-xs font-bold text-zinc-500 dark:text-zinc-400 px-1">
+        <section key={section.title} className="space-y-1.5">
+          <h2 className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400 px-1 uppercase tracking-wide">
             {section.title}
           </h2>
           <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
@@ -132,25 +124,25 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onNavigate(id)}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                    <Icon className="w-5 h-5" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                       {label}
                     </p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
                       {subtitle}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {meta && (
-                    <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
                       {meta}
                     </span>
                   )}

@@ -95,20 +95,20 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-            Catatan Utang & Piutang
+          <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            Catatan Utang &amp; Piutang
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Pantau cicilan dan pinjaman agar tidak ada yang terlewat
+            Pantau cicilan dan pinjaman
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowAdd(true)}
-          className="px-4 py-2.5 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="px-3.5 py-2 rounded-xl bg-[#1B8A4B] hover:bg-[#15733E] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Catat Baru
@@ -116,16 +116,16 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Sisa Utang Saya</p>
-          <p className="text-xl font-extrabold text-red-600 dark:text-red-400 tabular-nums mt-1">
+          <p className="text-lg font-extrabold text-red-600 dark:text-red-400 tabular-nums mt-0.5">
             {hideBalances ? 'Rp •••••' : formatIDR(totalDebtRemaining)}
           </p>
         </div>
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4">
+        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Sisa Piutang (Hak Saya)</p>
-          <p className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+          <p className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
             {hideBalances ? 'Rp •••••' : formatIDR(totalReceivableRemaining)}
           </p>
         </div>

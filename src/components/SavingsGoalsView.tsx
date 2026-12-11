@@ -166,39 +166,39 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <div>
-        <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-          Catatan Tabungan & Target
+        <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+          Catatan Tabungan &amp; Target
         </h1>
       </div>
 
       {/* Empty State or Goal Cards */}
       {goals.length === 0 ? (
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-8 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 flex items-center justify-center mx-auto">
-            <Target className="w-6 h-6" />
+        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-6 text-center space-y-2.5">
+          <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 flex items-center justify-center mx-auto">
+            <Target className="w-5 h-5" />
           </div>
           <div className="space-y-1">
             <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
               Belum ada target tabungan
             </p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
-              Buat target tabungan seperti Dana Darurat atau Beli Barang agar Anda mudah memantau perkembangannya setiap bulan.
+              Buat target tabungan untuk memantau perkembangan dana Anda setiap bulan.
             </p>
           </div>
           <button
             type="button"
             onClick={openAddModal}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             Buat Target Pertama
           </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {goals.map((goal) => {
               const pct = Math.min(
                 100,
@@ -212,7 +212,7 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
               return (
                 <div
                   key={goal.id}
-                  className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 flex flex-col justify-between gap-4"
+                  className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">

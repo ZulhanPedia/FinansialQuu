@@ -5,6 +5,7 @@ import { generateId, toHHMM, toISODate } from '../utils/format';
 export interface ReceiptScanOutput {
   engine: 'gemini_ai' | 'offline_ocr';
   modelUsed?: string;
+  keyMode?: string;
   aiFallbackReason?: string;
   amount: number;
   transactionType: 'expense' | 'income';
@@ -325,7 +326,7 @@ export function parseIndonesianReceiptText(
       const candidateName = line.replace(/[^a-zA-Z0-9\s.,/&()-]/g, '').trim();
       if (
         candidateName.length >= 3 &&
-        !/^(pt|cv|jl|jalan|subtotal|total|tunai|bayar|kembali|diskon|hemat|ppn|tax|qris|debit)/i.test(
+        !/^(pt|cv|jl|jalan|subtotal|t?otal\s*item|total|tunai|tunal|bayar|kemb[a-z\s]*ian|kerbal\s*ian|diskon|hemat|ppn|tax|qris|debit)/i.test(
           candidateName
         ) &&
         !/^\d+$/.test(candidateName)
@@ -340,15 +341,17 @@ export function parseIndonesianReceiptText(
 
     if (/grand\s*total|total\s*bayar|total\s*belanja|total\s*tagihan|jumlah\s*bayar|harus\s*dibayar/.test(lower)) {
       score = 100;
-    } else if (/\btotal\b/.test(lower) && !/sub\s*total|subtotal|total\s*item|total\s*qty|total\s*hemat|total\s*diskon/.test(lower)) {
+    } else if (/\btotal\b/.test(lower) && !/sub\s*total|subtotal|t?otal\s*item|total\s*qty|total\s*hemat|total\s*diskon/.test(lower)) {
       score = 85;
     } else if (/sub\s*total|subtotal/.test(lower)) {
       score = 55;
+    } else if (/t?otal\s*item|totai\s*item|jml\s*item|jumlah\s*item|total\s*qty|total\s*barang/.test(lower)) {
+      score = 5;
     } else if (/\b(qris|debit|kredit|gopay|ovo|dana|shopeepay)\b/.test(lower)) {
       score = 45;
-    } else if (/bayar|tunai|cash/.test(lower)) {
+    } else if (/bayar|dibayar|tunai|tunal|cash/.test(lower)) {
       score = 25;
-    } else if (/kembali|kembalian|change|hemat|diskon|disc|potongan|ppn|dpp|pajak/.test(lower)) {
+    } else if (/kemb[a-z\s]*ian|kerbal\s*ian|kembali|change|hemat|diskon|disc|potongan|ppn|dpp|pajak/.test(lower)) {
       score = 5;
     }
 
@@ -377,6 +380,34 @@ export function parseIndonesianReceiptText(
         continue;
       }
 
+      // Single-line item with qty & unit price: e.g. "AVIVA AIR1.6L 2 6,500 13.000" or "INDOMIE 2 x 3.100 6.200"
+      const multiColMatch = line.match(
+        /^(.+?)\s+(\d{1,3})\s*(?:[xX*@]\s*)?(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,7})\s+(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*$/i
+      );
+      if (multiColMatch) {
+        const rawName = multiColMatch[1].replace(/[^a-zA-Z0-9\s.,/&()-]/g, '').trim();
+        const itemQty = Math.max(1, parseInt(multiColMatch[2], 10) || 1);
+        const itemPrice = parseIndonesianAmountToken(multiColMatch[4]);
+        const looksLikeDiscount = /-\s*\d/.test(line) || /\b(disc|diskon|hemat|potongan)\b/i.test(rawName);
+        if (
+          !looksLikeDiscount &&
+          rawName.length >= 3 &&
+          !/^(subtotal|t?otal\s*item|total|tunai|tunal|bayar|kemb[a-z\s]*ian|kerbal\s*ian|diskon|hemat|ppn|tax)/i.test(
+            rawName
+          ) &&
+          itemPrice >= 500
+        ) {
+          parsedItems.push({
+            id: generateId('ri'),
+            name: rawName.slice(0, 48),
+            qty: itemQty,
+            price: itemPrice,
+          });
+          pendingItemName = '';
+          continue;
+        }
+      }
+
       // Single-line item: e.g. "INDOMIE GORENG 2 x 3.100 6.200" or "KOPI KENANGAN 18.000"
       const priceMatch = line.match(
         /^(.+?)\s+(?:(\d+)\s*[xX*]\s*)?(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*$/i
@@ -390,7 +421,9 @@ export function parseIndonesianReceiptText(
           !looksLikeDiscount &&
           rawName.length >= 3 &&
           !/^\d+(\s*[xX*]\s*\d+)?$/.test(rawName) &&
-          !/^(subtotal|total|tunai|bayar|kembali|diskon|hemat|ppn|tax)/i.test(rawName) &&
+          !/^(subtotal|t?otal\s*item|total|tunai|tunal|bayar|kemb[a-z\s]*ian|kerbal\s*ian|diskon|hemat|ppn|tax)/i.test(
+            rawName
+          ) &&
           itemPrice >= 500
         ) {
           parsedItems.push({
@@ -454,6 +487,7 @@ interface RawGeminiReceiptResponse {
   ok?: boolean;
   noKey?: boolean;
   modelUsed?: string;
+  keyMode?: string;
   error?: string;
   data?: {
     merchant?: string;
@@ -469,7 +503,8 @@ interface RawGeminiReceiptResponse {
 function normalizeGeminiReceipt(
   raw: NonNullable<RawGeminiReceiptResponse['data']>,
   categories: Category[],
-  modelUsed?: string
+  modelUsed?: string,
+  keyMode?: string
 ): ReceiptScanOutput {
   const merchant = (raw.merchant || '').trim();
   const normalizedItems: ReceiptLineItem[] = (Array.isArray(raw.items) ? raw.items : [])
@@ -508,6 +543,7 @@ function normalizeGeminiReceipt(
   return {
     engine: 'gemini_ai',
     modelUsed,
+    keyMode,
     amount,
     transactionType: 'expense',
     date: validDate,
@@ -546,7 +582,10 @@ async function tryServerGeminiReceipt(
     }
     const payload = (await res.json()) as RawGeminiReceiptResponse;
     if (res.ok && payload.ok && payload.data) {
-      return { ok: true, result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed) };
+      return {
+        ok: true,
+        result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed, payload.keyMode),
+      };
     }
     return { ok: false, shouldTryBridge: true };
   } catch {
@@ -563,7 +602,7 @@ async function tryAppsScriptGeminiReceipt(
   if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
     return {
       ok: false,
-      reason: 'URL Google Apps Script belum diatur di menu Pengaturan -> Sinkronisasi Sheets.',
+      reason: 'URL Google Apps Script belum diatur di menu Google Sheets.',
     };
   }
 
@@ -593,7 +632,7 @@ async function tryAppsScriptGeminiReceipt(
     if (payload.ok && payload.data) {
       return {
         ok: true,
-        result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed),
+        result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed, payload.keyMode),
       };
     }
 
@@ -602,7 +641,7 @@ async function tryAppsScriptGeminiReceipt(
       return {
         ok: false,
         reason:
-          'Kode Apps Script di Google Spreadsheet masih versi lama. Salin kode terbaru dari menu Sinkronisasi lalu buat Deployment Baru.',
+          'Kode Apps Script di Google Spreadsheet masih versi lama. Salin kode terbaru dari menu Google Sheets lalu buat Deployment Baru.',
       };
     }
     if (payload.noKey) {
@@ -622,6 +661,97 @@ async function tryAppsScriptGeminiReceipt(
       reason: 'Gagal terhubung ke Google Apps Script (periksa koneksi internet atau URL Web App).',
     };
   }
+}
+
+export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Promise<{
+  ok: boolean;
+  modelUsed?: string;
+  keyMode?: string;
+  message: string;
+}> {
+  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
+  if (webAppUrl && webAppUrl.startsWith('https://script.google.com/')) {
+    try {
+      const url = `${webAppUrl}?action=test_gemini&pin=${encodeURIComponent(
+        syncConfig?.secretPin.trim() || ''
+      )}`;
+      const res = await fetch(url, { method: 'GET' });
+      const text = await res.text();
+      let payload: RawGeminiReceiptResponse;
+      try {
+        payload = JSON.parse(text) as RawGeminiReceiptResponse;
+      } catch {
+        return {
+          ok: false,
+          message: 'Respons Apps Script tidak valid. Pastikan Deployment Web App sudah versi terbaru.',
+        };
+      }
+
+      if (payload.ok) {
+        return {
+          ok: true,
+          modelUsed: payload.modelUsed,
+          keyMode: payload.keyMode,
+          message: `API Gemini aktif: ${payload.modelUsed || 'gemini-3.5-flash-lite'}${
+            payload.keyMode ? ` (${payload.keyMode})` : ''
+          }.`,
+        };
+      }
+      if (/aksi get tidak dikenal/i.test(payload.error || '')) {
+        return {
+          ok: false,
+          message: 'Kode Apps Script masih versi lama. Salin kode terbaru di menu Google Sheets & Deploy ulang.',
+        };
+      }
+      if (payload.noKey) {
+        return {
+          ok: false,
+          message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script Anda.',
+        };
+      }
+      return {
+        ok: false,
+        message: payload.error || 'Gagal menguji API Gemini lewat Google Sheets.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Gagal terhubung ke Google Apps Script. Periksa internet atau URL Web App.',
+      };
+    }
+  }
+
+  if (!isNativeCapacitorRuntime()) {
+    try {
+      const res = await fetch('/api/gemini/test', { method: 'POST' });
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        modelUsed?: string;
+        error?: string;
+      };
+      if (res.ok && payload.ok) {
+        return {
+          ok: true,
+          modelUsed: payload.modelUsed,
+          message: `API Gemini server aktif (${payload.modelUsed || 'gemini-3.5-flash-lite'}).`,
+        };
+      }
+      return {
+        ok: false,
+        message: payload.error || 'API Gemini server belum aktif.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Hubungkan Google Sheets dengan GEMINI_API_KEY untuk menguji API.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    message: 'Hubungkan Google Sheets terlebih dahulu di menu Google Sheets.',
+  };
 }
 
 export async function scanReceiptOffline(
@@ -676,33 +806,43 @@ export async function scanReceiptHybrid(
   file: File,
   categories: Category[],
   syncConfig?: SyncConfig,
-  onProgress?: (statusText: string) => void
+  onProgress?: (statusText: string) => void,
+  options?: { lockGeminiAi?: boolean }
 ): Promise<{ result: ReceiptScanOutput; previewUrl: string }> {
   onProgress?.('Menyiapkan foto struk...');
   const prepared = await prepareReceiptImages(file);
 
   let aiFallbackReason: string | undefined;
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+  const hasAppsScriptUrl = Boolean(
+    syncConfig?.webAppUrl?.trim().startsWith('https://script.google.com/')
+  );
+
   if (!isOnline) {
     aiFallbackReason = 'Perangkat sedang offline — menggunakan OCR lokal.';
+  } else if (hasAppsScriptUrl) {
+    onProgress?.('Menganalisa struk dengan Gemini 3.5 Flash Lite (Google Sheets)...');
+    const bridgeAttempt = await tryAppsScriptGeminiReceipt(
+      prepared.aiImageBase64,
+      categories,
+      syncConfig
+    );
+    if (bridgeAttempt.ok) {
+      return { previewUrl: prepared.previewUrl, result: bridgeAttempt.result };
+    }
+    aiFallbackReason = bridgeAttempt.reason;
   } else {
     onProgress?.('Menganalisa daftar barang & total struk dengan Gemini 3.5 Flash Lite...');
     const serverAttempt = await tryServerGeminiReceipt(prepared.aiImageBase64, categories);
     if (serverAttempt.ok) {
       return { previewUrl: prepared.previewUrl, result: serverAttempt.result };
     }
+    aiFallbackReason =
+      'Google Sheets belum terhubung. Atur URL Apps Script & GEMINI_API_KEY untuk pakai Gemini AI.';
+  }
 
-    if (serverAttempt.shouldTryBridge) {
-      const bridgeAttempt = await tryAppsScriptGeminiReceipt(
-        prepared.aiImageBase64,
-        categories,
-        syncConfig
-      );
-      if (bridgeAttempt.ok) {
-        return { previewUrl: prepared.previewUrl, result: bridgeAttempt.result };
-      }
-      aiFallbackReason = bridgeAttempt.reason;
-    }
+  if (options?.lockGeminiAi) {
+    throw new Error(aiFallbackReason || 'Gagal memanggil Gemini AI untuk membaca struk.');
   }
 
   return scanReceiptOffline(file, categories, onProgress, prepared, aiFallbackReason);

@@ -18,19 +18,31 @@ Lalu buka **GitHub Repo → Settings → Secrets and variables → Actions** pad
 3. `KEY_ALIAS` (`finansialquu`)
 4. `KEY_PASSWORD`
 
-## 2. Ekstrak ZIP & Push ke GitHub
+## 2. Ekstrak ZIP & Push ke GitHub (Pertama Kali)
 ```bash
 mkdir -p ~/finansialquu && cd ~/finansialquu
-unzip ~/downloads/FinansialQuu-Termux-GitHub-APK.zip
+unzip -o ~/storage/downloads/FinansialQuu-Termux-GitHub-APK.zip
 git init
-git add .
+git add -A
 git commit -m "Rilis FinansialQuu Android 10+"
 git branch -M main
 git remote add origin https://github.com/ZulhanPedia/FinansialQuu.git
 git push -u origin main
 ```
 
-## 3. Auto-Update di Dalam Aplikasi + Log Pembaruan
+## 3. Update Berikutnya dari Termux (Setelah Download ZIP Baru)
+```bash
+cd ~/finansialquu && \
+git fetch origin --tags && \
+git pull --rebase -X theirs origin main && \
+ZIP=$(ls -t ~/storage/downloads/FinansialQuu-Termux-GitHub-APK*.zip ~/downloads/FinansialQuu-Termux-GitHub-APK*.zip 2>/dev/null | head -n 1) && \
+[ -n "$ZIP" ] && unzip -o "$ZIP" -d . && \
+git add -A && \
+(git diff --cached --quiet || git commit -m "Update FinansialQuu") && \
+git push -u origin main
+```
+
+## 4. Auto-Update di Dalam Aplikasi + Log Pembaruan
 Setiap kali `git push` ke `main`:
 - GitHub Actions otomatis menaikkan `versionCode`, menamai rilis berurutan (**`FinansialQuu #1 — v1.0.1`**, **`#2 — v1.0.2`**, dst.), menulis log perubahan, dan melampirkan file `.apk` (Android 10+).
 - Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di `ZulhanPedia/FinansialQuu`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.

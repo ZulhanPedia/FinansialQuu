@@ -31,6 +31,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Hitung Nomor Rilis Berurutan & Siapkan Log Perubahan
         id: meta
         env:
@@ -152,14 +155,40 @@ jobs:
             echo "::warning::Secret KEYSTORE_BASE64 belum disetel! Build memakai debug keystore sementara."
           fi
 
+      - name: Configure Google Maven Central Mirror (Anti-429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def rewriteMavenCentral = { repos ->
+              repos.configureEach { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.contains('repo.maven.apache.org/maven2') || u.contains('repo1.maven.org/maven2')) {
+                          repo.url = java.net.URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+                      }
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              rewriteMavenCentral(settings.pluginManagement.repositories)
+              rewriteMavenCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+              buildscript {
+                  rewriteMavenCentral(repositories)
+              }
+              rewriteMavenCentral(repositories)
+          }
+          EOF
+
       - name: Build APK (Android 10+)
         working-directory: android
         run: |
           chmod +x gradlew || true
           if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
-            ./gradlew assembleRelease
+            ./gradlew assembleRelease --no-daemon --max-workers=2 || ./gradlew assembleRelease --no-daemon --max-workers=1
           else
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon --max-workers=2 || ./gradlew assembleDebug --no-daemon --max-workers=1
           fi
 
       - name: Salin APK Hasil Build

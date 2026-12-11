@@ -605,6 +605,28 @@ const adaptiveXml =
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
 
+// 7. Mitigate Maven Central HTTP 429 rate-limits by prepending Google's Maven Central mirror & limiting worker concurrency
+const rootBuildGradlePath = path.join(androidRoot, 'build.gradle');
+if (fs.existsSync(rootBuildGradlePath)) {
+  let rootGradle = fs.readFileSync(rootBuildGradlePath, 'utf8');
+  if (!rootGradle.includes('maven-central.storage-download.googleapis.com')) {
+    rootGradle = rootGradle.replace(
+      /mavenCentral\(\)/g,
+      'maven { url "https://maven-central.storage-download.googleapis.com/maven2" }\\n        mavenCentral()'
+    );
+    fs.writeFileSync(rootBuildGradlePath, rootGradle, 'utf8');
+  }
+}
+
+const gradlePropsPath = path.join(androidRoot, 'gradle.properties');
+if (fs.existsSync(gradlePropsPath)) {
+  let props = fs.readFileSync(gradlePropsPath, 'utf8');
+  if (!props.includes('org.gradle.workers.max')) {
+    props += '\\norg.gradle.workers.max=2\\nsystemProp.org.gradle.internal.http.connectionTimeout=60000\\nsystemProp.org.gradle.internal.http.socketTimeout=60000\\n';
+    fs.writeFileSync(gradlePropsPath, props, 'utf8');
+  }
+}
+
 console.log('Android 10+ (minSdk 29) APK installer & icon setup complete for com.zulhanpedia.finansialquu');
 `;
 
@@ -640,6 +662,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Hitung Nomor Rilis Berurutan & Siapkan Log Perubahan
         id: meta
@@ -762,14 +787,40 @@ jobs:
             echo "::warning::Secret KEYSTORE_BASE64 belum disetel! Build memakai debug keystore sementara."
           fi
 
+      - name: Configure Google Maven Central Mirror (Anti-429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def rewriteMavenCentral = { repos ->
+              repos.configureEach { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.contains('repo.maven.apache.org/maven2') || u.contains('repo1.maven.org/maven2')) {
+                          repo.url = java.net.URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+                      }
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              rewriteMavenCentral(settings.pluginManagement.repositories)
+              rewriteMavenCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+              buildscript {
+                  rewriteMavenCentral(repositories)
+              }
+              rewriteMavenCentral(repositories)
+          }
+          EOF
+
       - name: Build APK (Android 10+)
         working-directory: android
         run: |
           chmod +x gradlew || true
           if [ "\${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
-            ./gradlew assembleRelease
+            ./gradlew assembleRelease --no-daemon --max-workers=2 || ./gradlew assembleRelease --no-daemon --max-workers=1
           else
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon --max-workers=2 || ./gradlew assembleDebug --no-daemon --max-workers=1
           fi
 
       - name: Salin APK Hasil Build
@@ -811,19 +862,31 @@ Lalu buka **GitHub Repo → Settings → Secrets and variables → Actions** pad
 3. \`KEY_ALIAS\` (\`finansialquu\`)
 4. \`KEY_PASSWORD\`
 
-## 2. Ekstrak ZIP & Push ke GitHub
+## 2. Ekstrak ZIP & Push ke GitHub (Pertama Kali)
 \`\`\`bash
 mkdir -p ~/finansialquu && cd ~/finansialquu
-unzip ~/downloads/FinansialQuu-Termux-GitHub-APK.zip
+unzip -o ~/storage/downloads/FinansialQuu-Termux-GitHub-APK.zip
 git init
-git add .
+git add -A
 git commit -m "Rilis FinansialQuu Android 10+"
 git branch -M main
 git remote add origin https://github.com/ZulhanPedia/FinansialQuu.git
 git push -u origin main
 \`\`\`
 
-## 3. Auto-Update di Dalam Aplikasi + Log Pembaruan
+## 3. Update Berikutnya dari Termux (Setelah Download ZIP Baru)
+\`\`\`bash
+cd ~/finansialquu && \\
+git fetch origin --tags && \\
+git pull --rebase -X theirs origin main && \\
+ZIP=$(ls -t ~/storage/downloads/FinansialQuu-Termux-GitHub-APK*.zip ~/downloads/FinansialQuu-Termux-GitHub-APK*.zip 2>/dev/null | head -n 1) && \\
+[ -n "$ZIP" ] && unzip -o "$ZIP" -d . && \\
+git add -A && \\
+(git diff --cached --quiet || git commit -m "Update FinansialQuu") && \\
+git push -u origin main
+\`\`\`
+
+## 4. Auto-Update di Dalam Aplikasi + Log Pembaruan
 Setiap kali \`git push\` ke \`main\`:
 - GitHub Actions otomatis menaikkan \`versionCode\`, menamai rilis berurutan (**\`FinansialQuu #1 — v1.0.1\`**, **\`#2 — v1.0.2\`**, dst.), menulis log perubahan, dan melampirkan file \`.apk\` (Android 10+).
 - Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di \`ZulhanPedia/FinansialQuu\`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.

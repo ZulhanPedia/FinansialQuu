@@ -478,4 +478,26 @@ const adaptiveXml =
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
 
+// 7. Mitigate Maven Central HTTP 429 rate-limits by prepending Google's Maven Central mirror & limiting worker concurrency
+const rootBuildGradlePath = path.join(androidRoot, 'build.gradle');
+if (fs.existsSync(rootBuildGradlePath)) {
+  let rootGradle = fs.readFileSync(rootBuildGradlePath, 'utf8');
+  if (!rootGradle.includes('maven-central.storage-download.googleapis.com')) {
+    rootGradle = rootGradle.replace(
+      /mavenCentral()/g,
+      'maven { url "https://maven-central.storage-download.googleapis.com/maven2" }\n        mavenCentral()'
+    );
+    fs.writeFileSync(rootBuildGradlePath, rootGradle, 'utf8');
+  }
+}
+
+const gradlePropsPath = path.join(androidRoot, 'gradle.properties');
+if (fs.existsSync(gradlePropsPath)) {
+  let props = fs.readFileSync(gradlePropsPath, 'utf8');
+  if (!props.includes('org.gradle.workers.max')) {
+    props += '\norg.gradle.workers.max=2\nsystemProp.org.gradle.internal.http.connectionTimeout=60000\nsystemProp.org.gradle.internal.http.socketTimeout=60000\n';
+    fs.writeFileSync(gradlePropsPath, props, 'utf8');
+  }
+}
+
 console.log('Android 10+ (minSdk 29) APK installer & icon setup complete for com.zulhanpedia.finansialquu');

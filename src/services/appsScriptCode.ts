@@ -173,10 +173,24 @@ function doPost(e) {
   }
 }
 
+function extractJsonFromGeminiText(rawText) {
+  var cleaned = String(rawText || '{}').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    var firstBrace = cleaned.indexOf('{');
+    var lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw e;
+  }
+}
+
 function handleAppsScriptGeminiParse(body) {
   var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
   if (!apiKey) {
-    return { ok: false, noKey: true, error: 'Layanan AI eksternal belum aktif pada Script.' };
+    return { ok: false, noKey: true, error: 'GEMINI_API_KEY belum diisi pada Properti Skrip Apps Script.' };
   }
 
   var text = String(body.text || '').trim();
@@ -198,10 +212,13 @@ function handleAppsScriptGeminiParse(body) {
       }]
     },
     contents: [{ parts: [{ text: promptLines }] }],
-    generationConfig: { responseMimeType: 'application/json' }
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.1
+    }
   };
 
-  var models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  var models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
   for (var i = 0; i < models.length; i++) {
     var model = models[i];
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
@@ -215,10 +232,10 @@ function handleAppsScriptGeminiParse(body) {
     if (code >= 200 && code < 300) {
       var parsedBody = JSON.parse(res.getContentText() || '{}');
       var candText = parsedBody.candidates && parsedBody.candidates[0] && parsedBody.candidates[0].content && parsedBody.candidates[0].content.parts && parsedBody.candidates[0].content.parts[0] ? parsedBody.candidates[0].content.parts[0].text : '{}';
-      return { ok: true, modelUsed: model, data: JSON.parse(candText) };
+      return { ok: true, modelUsed: model, data: extractJsonFromGeminiText(candText) };
     }
-    if ((code !== 429 && code !== 404) || i === models.length - 1) {
-      return { ok: false, error: 'Gagal memanggil Gemini (' + code + ').' };
+    if ((code !== 429 && code !== 404 && code !== 400) || i === models.length - 1) {
+      return { ok: false, error: 'Gagal memanggil Gemini ' + model + ' (' + code + ').' };
     }
   }
   return { ok: false, error: 'Gagal memproses AI.' };
@@ -227,7 +244,7 @@ function handleAppsScriptGeminiParse(body) {
 function handleAppsScriptGeminiReceiptScan(body) {
   var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
   if (!apiKey) {
-    return { ok: false, noKey: true, error: 'Layanan AI eksternal belum aktif pada Script.' };
+    return { ok: false, noKey: true, error: 'GEMINI_API_KEY belum diisi pada Properti Skrip Apps Script.' };
   }
 
   var base64 = String(body.imageBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
@@ -240,7 +257,7 @@ function handleAppsScriptGeminiReceiptScan(body) {
   var payload = {
     system_instruction: {
       parts: [{
-        text: 'Kamu pembaca struk belanja berbahasa Indonesia untuk FinansialQuu. Analisa foto struk ke JSON murni tanpa markdown dengan field: merchant (string), date (YYYY-MM-DD atau ""), time (HH:mm atau ""), amount (integer Grand Total belanja sebenarnya, BUKAN tunai/bayar/kembalian), paymentMethod (string), suggestedCategoryId (string ID kategori pengeluaran paling cocok), items (array of { name: string, qty: integer, price: integer }). Hanya catat item yang jelas terlihat.'
+        text: 'Kamu pembaca struk belanja berbahasa Indonesia untuk FinansialQuu. Analisa foto struk ke JSON murni terstruktur. Aturan PENTING: (1) amount HARUS Grand Total belanja sebenarnya yang dibayar (rupiah bulat positif, BUKAN uang tunai/bayar, kembalian, subtotal, nomor struk, NPWP, atau barcode). (2) items berisi daftar barang belanjaan yang terlihat jelas pada struk: name (nama barang rapi, gabungkan bila struk memecah nama dan baris qty x harga), qty (jumlah bulat minimal 1), price (total harga akhir baris item tersebut dalam rupiah bulat positif). (3) Jangan mengarang atau menebak barang yang tidak ada di struk.'
       }]
     },
     contents: [{
@@ -249,10 +266,37 @@ function handleAppsScriptGeminiReceiptScan(body) {
         { inline_data: { mime_type: mimeType, data: base64 } }
       ]
     }],
-    generationConfig: { responseMimeType: 'application/json' }
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          merchant: { type: 'STRING' },
+          date: { type: 'STRING' },
+          time: { type: 'STRING' },
+          amount: { type: 'INTEGER' },
+          paymentMethod: { type: 'STRING' },
+          suggestedCategoryId: { type: 'STRING' },
+          items: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                name: { type: 'STRING' },
+                qty: { type: 'INTEGER' },
+                price: { type: 'INTEGER' }
+              },
+              required: ['name', 'qty', 'price']
+            }
+          }
+        },
+        required: ['amount', 'items']
+      }
+    }
   };
 
-  var models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  var models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
   for (var i = 0; i < models.length; i++) {
     var model = models[i];
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey);
@@ -266,10 +310,10 @@ function handleAppsScriptGeminiReceiptScan(body) {
     if (code >= 200 && code < 300) {
       var parsedBody = JSON.parse(res.getContentText() || '{}');
       var candText = parsedBody.candidates && parsedBody.candidates[0] && parsedBody.candidates[0].content && parsedBody.candidates[0].content.parts && parsedBody.candidates[0].content.parts[0] ? parsedBody.candidates[0].content.parts[0].text : '{}';
-      return { ok: true, modelUsed: model, data: JSON.parse(candText) };
+      return { ok: true, modelUsed: model, data: extractJsonFromGeminiText(candText) };
     }
-    if ((code !== 429 && code !== 404) || i === models.length - 1) {
-      return { ok: false, error: 'Gagal memanggil Gemini Vision (' + code + ').' };
+    if ((code !== 429 && code !== 404 && code !== 400) || i === models.length - 1) {
+      return { ok: false, error: 'Gagal memanggil Gemini Vision ' + model + ' (' + code + ').' };
     }
   }
   return { ok: false, error: 'Gagal memproses foto struk.' };

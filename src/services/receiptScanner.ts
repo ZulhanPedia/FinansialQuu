@@ -5,6 +5,7 @@ import { generateId, toHHMM, toISODate } from '../utils/format';
 export interface ReceiptScanOutput {
   engine: 'gemini_ai' | 'offline_ocr';
   modelUsed?: string;
+  aiFallbackReason?: string;
   amount: number;
   transactionType: 'expense' | 'income';
   date: string;
@@ -60,8 +61,8 @@ async function prepareReceiptImages(file: File): Promise<PreparedReceiptImages> 
       ocrW = Math.round(ocrW * f);
     }
 
-    // Compressed JPEG for Gemini Vision (fast & clear)
-    const aiScale = Math.min(1, 1280 / origW, 2400 / origH);
+    // Compressed JPEG for Gemini Vision (preserve readable width even on tall receipts)
+    const aiScale = Math.min(1, 1200 / origW, 3600 / origH);
     const aiW = Math.max(1, Math.round(origW * aiScale));
     const aiH = Math.max(1, Math.round(origH * aiScale));
 
@@ -71,10 +72,10 @@ async function prepareReceiptImages(file: File): Promise<PreparedReceiptImages> 
     const aiCtx = aiCanvas.getContext('2d');
     if (!aiCtx) throw new Error('Kanvas gambar tidak tersedia.');
     aiCtx.drawImage(img, 0, 0, aiW, aiH);
-    const previewUrl = aiCanvas.toDataURL('image/jpeg', 0.8);
+    const previewUrl = aiCanvas.toDataURL('image/jpeg', 0.82);
     const aiImageBase64 = previewUrl.replace(/^data:image\/jpeg;base64,/, '');
 
-    // High-contrast luminance thresholding for sharper offline thermal receipt text
+    // Local adaptive luminance thresholding for sharper offline thermal receipt text under uneven lighting
     const ocrCanvas = document.createElement('canvas');
     ocrCanvas.width = Math.max(1, ocrW);
     ocrCanvas.height = Math.max(1, ocrH);
@@ -83,23 +84,42 @@ async function prepareReceiptImages(file: File): Promise<PreparedReceiptImages> 
       ocrCtx.drawImage(img, 0, 0, ocrCanvas.width, ocrCanvas.height);
       const imageData = ocrCtx.getImageData(0, 0, ocrCanvas.width, ocrCanvas.height);
       const data = imageData.data;
+      const w = ocrCanvas.width;
+      const h = ocrCanvas.height;
+      const gridCols = 16;
+      const gridRows = 24;
+      const cellW = Math.max(1, Math.ceil(w / gridCols));
+      const cellH = Math.max(1, Math.ceil(h / gridRows));
+      const cellSums = new Float32Array(gridCols * gridRows);
+      const cellCounts = new Uint32Array(gridCols * gridRows);
 
-      let sumLum = 0;
-      const totalPixels = ocrCanvas.width * ocrCanvas.height;
-      for (let i = 0; i < data.length; i += 4) {
-        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        sumLum += lum;
+      for (let y = 0; y < h; y++) {
+        const gy = Math.min(gridRows - 1, Math.floor(y / cellH));
+        for (let x = 0; x < w; x++) {
+          const gx = Math.min(gridCols - 1, Math.floor(x / cellW));
+          const p = (y * w + x) * 4;
+          const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+          const idx = gy * gridCols + gx;
+          cellSums[idx] += lum;
+          cellCounts[idx] += 1;
+        }
       }
-      const avgLum = sumLum / Math.max(totalPixels, 1);
-      const cutoff = Math.max(95, Math.min(175, avgLum * 0.86));
 
-      for (let i = 0; i < data.length; i += 4) {
-        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        const enhanced =
-          lum < cutoff ? Math.max(0, lum * 0.42) : Math.min(255, lum + (255 - lum) * 0.68);
-        data[i] = enhanced;
-        data[i + 1] = enhanced;
-        data[i + 2] = enhanced;
+      for (let y = 0; y < h; y++) {
+        const gy = Math.min(gridRows - 1, Math.floor(y / cellH));
+        for (let x = 0; x < w; x++) {
+          const gx = Math.min(gridCols - 1, Math.floor(x / cellW));
+          const p = (y * w + x) * 4;
+          const lum = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+          const idx = gy * gridCols + gx;
+          const localMean = cellSums[idx] / Math.max(1, cellCounts[idx]);
+          const cutoff = Math.max(80, Math.min(185, localMean * 0.87));
+          const enhanced =
+            lum < cutoff ? Math.max(0, lum * 0.35) : Math.min(255, lum + (255 - lum) * 0.72);
+          data[p] = enhanced;
+          data[p + 1] = enhanced;
+          data[p + 2] = enhanced;
+        }
       }
       ocrCtx.putImageData(imageData, 0, 0);
     }
@@ -284,16 +304,34 @@ export function parseIndonesianReceiptText(
   let amount = 0;
   let bestScore = -1;
   const parsedItems: ReceiptLineItem[] = [];
+  let pendingItemName = '';
 
   for (const line of lines) {
     const lower = line.toLowerCase();
     const nums = extractNumbersFromLine(line);
-    if (nums.length === 0) continue;
 
     if (
-      /(telp|hp|wa|npwp|no\.|struk|nota|inv|kasir|tgl|tanggal|member|poin|point)/.test(lower) &&
+      /(telp|hp|wa|npwp|no\.|struk|nota|inv|kasir|tgl|tanggal|member|poin|point|layanan|konsumen|terima\s*kasih)/.test(
+        lower
+      ) &&
       !/total|bayar|jumlah/.test(lower)
     ) {
+      pendingItemName = '';
+      continue;
+    }
+
+    if (nums.length === 0) {
+      // Potential line 1 of a 2-line minimarket receipt item (e.g. "INDOMIE GORENG 85G")
+      const candidateName = line.replace(/[^a-zA-Z0-9\s.,/&()-]/g, '').trim();
+      if (
+        candidateName.length >= 3 &&
+        !/^(pt|cv|jl|jalan|subtotal|total|tunai|bayar|kembali|diskon|hemat|ppn|tax|qris|debit)/i.test(
+          candidateName
+        ) &&
+        !/^\d+$/.test(candidateName)
+      ) {
+        pendingItemName = candidateName;
+      }
       continue;
     }
 
@@ -310,7 +348,7 @@ export function parseIndonesianReceiptText(
       score = 45;
     } else if (/bayar|tunai|cash/.test(lower)) {
       score = 25;
-    } else if (/kembali|kembalian|change|hemat|diskon|ppn|dpp|pajak/.test(lower)) {
+    } else if (/kembali|kembalian|change|hemat|diskon|disc|potongan|ppn|dpp|pajak/.test(lower)) {
       score = 5;
     }
 
@@ -318,8 +356,28 @@ export function parseIndonesianReceiptText(
       // Prefer LAST matching high-priority TOTAL line (avoid taking subtotal or cash tendered instead)
       bestScore = score;
       amount = lineMax;
+      pendingItemName = '';
     } else if (score === 0) {
-      // Candidate line item: e.g. "INDOMIE GORENG 2 x 3.100 6.200"
+      // 2-line item detail: e.g. "2 x 3.100   6.200" or "2 PC x 3.100 = 6.200"
+      const twoLineQtyMatch = line.match(
+        /^\s*(\d+)\s*(?:pc|pcs|bh|btl|kg|gr|pack|box|x)?\s*[xX*@]\s*(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,7}).*?(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*$/i
+      );
+      if (twoLineQtyMatch && pendingItemName) {
+        const itemQty = Math.max(1, parseInt(twoLineQtyMatch[1], 10) || 1);
+        const itemPrice = parseIndonesianAmountToken(twoLineQtyMatch[3]);
+        if (itemPrice >= 500) {
+          parsedItems.push({
+            id: generateId('ri'),
+            name: pendingItemName.slice(0, 48),
+            qty: itemQty,
+            price: itemPrice,
+          });
+        }
+        pendingItemName = '';
+        continue;
+      }
+
+      // Single-line item: e.g. "INDOMIE GORENG 2 x 3.100 6.200" or "KOPI KENANGAN 18.000"
       const priceMatch = line.match(
         /^(.+?)\s+(?:(\d+)\s*[xX*]\s*)?(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*$/i
       );
@@ -327,8 +385,11 @@ export function parseIndonesianReceiptText(
         const rawName = priceMatch[1].replace(/[^a-zA-Z0-9\s.,/&()-]/g, '').trim();
         const itemQty = priceMatch[2] ? Math.max(1, parseInt(priceMatch[2], 10) || 1) : 1;
         const itemPrice = parseIndonesianAmountToken(priceMatch[3]);
+        const looksLikeDiscount = /-\s*\d/.test(line) || /\b(disc|diskon|hemat|potongan)\b/i.test(rawName);
         if (
-          rawName.length >= 2 &&
+          !looksLikeDiscount &&
+          rawName.length >= 3 &&
+          !/^\d+(\s*[xX*]\s*\d+)?$/.test(rawName) &&
           !/^(subtotal|total|tunai|bayar|kembali|diskon|hemat|ppn|tax)/i.test(rawName) &&
           itemPrice >= 500
         ) {
@@ -340,6 +401,9 @@ export function parseIndonesianReceiptText(
           });
         }
       }
+      pendingItemName = '';
+    } else {
+      pendingItemName = '';
     }
   }
 
@@ -494,10 +558,13 @@ async function tryAppsScriptGeminiReceipt(
   aiImageBase64: string,
   categories: Category[],
   syncConfig?: SyncConfig
-): Promise<ReceiptScanOutput | null> {
+): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string }> {
   const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
   if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
-    return null;
+    return {
+      ok: false,
+      reason: 'URL Google Apps Script belum diatur di menu Pengaturan -> Sinkronisasi Sheets.',
+    };
   }
 
   try {
@@ -512,13 +579,48 @@ async function tryAppsScriptGeminiReceipt(
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
       }),
     });
-    const payload = (await res.json()) as RawGeminiReceiptResponse;
-    if (payload.ok && payload.data) {
-      return normalizeGeminiReceipt(payload.data, categories, payload.modelUsed);
+    const text = await res.text();
+    let payload: RawGeminiReceiptResponse;
+    try {
+      payload = JSON.parse(text) as RawGeminiReceiptResponse;
+    } catch {
+      return {
+        ok: false,
+        reason: 'Respons Apps Script tidak valid (pastikan akses Web App diatur ke "Siapa saja").',
+      };
     }
-    return null;
+
+    if (payload.ok && payload.data) {
+      return {
+        ok: true,
+        result: normalizeGeminiReceipt(payload.data, categories, payload.modelUsed),
+      };
+    }
+
+    const rawErr = payload.error || '';
+    if (/aksi post tidak dikenal/i.test(rawErr)) {
+      return {
+        ok: false,
+        reason:
+          'Kode Apps Script di Google Spreadsheet masih versi lama. Salin kode terbaru dari menu Sinkronisasi lalu buat Deployment Baru.',
+      };
+    }
+    if (payload.noKey) {
+      return {
+        ok: false,
+        reason:
+          'GEMINI_API_KEY belum terbaca di Properti Skrip Google Apps Script (Project Settings -> Script Properties).',
+      };
+    }
+    return {
+      ok: false,
+      reason: rawErr || 'Gagal memanggil Gemini AI lewat Google Apps Script.',
+    };
   } catch {
-    return null;
+    return {
+      ok: false,
+      reason: 'Gagal terhubung ke Google Apps Script (periksa koneksi internet atau URL Web App).',
+    };
   }
 }
 
@@ -526,7 +628,8 @@ export async function scanReceiptOffline(
   file: File,
   categories: Category[],
   onProgress?: (statusText: string) => void,
-  prepared?: PreparedReceiptImages
+  prepared?: PreparedReceiptImages,
+  aiFallbackReason?: string
 ): Promise<{ result: ReceiptScanOutput; previewUrl: string }> {
   const images = prepared || (await prepareReceiptImages(file));
 
@@ -558,6 +661,7 @@ export async function scanReceiptOffline(
       previewUrl: images.previewUrl,
       result: {
         engine: 'offline_ocr',
+        aiFallbackReason,
         ...parsed,
       },
     };
@@ -577,25 +681,29 @@ export async function scanReceiptHybrid(
   onProgress?.('Menyiapkan foto struk...');
   const prepared = await prepareReceiptImages(file);
 
+  let aiFallbackReason: string | undefined;
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
-  if (isOnline) {
-    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini AI...');
+  if (!isOnline) {
+    aiFallbackReason = 'Perangkat sedang offline — menggunakan OCR lokal.';
+  } else {
+    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini 3.5 Flash Lite...');
     const serverAttempt = await tryServerGeminiReceipt(prepared.aiImageBase64, categories);
     if (serverAttempt.ok) {
       return { previewUrl: prepared.previewUrl, result: serverAttempt.result };
     }
 
     if (serverAttempt.shouldTryBridge) {
-      const bridgeResult = await tryAppsScriptGeminiReceipt(
+      const bridgeAttempt = await tryAppsScriptGeminiReceipt(
         prepared.aiImageBase64,
         categories,
         syncConfig
       );
-      if (bridgeResult) {
-        return { previewUrl: prepared.previewUrl, result: bridgeResult };
+      if (bridgeAttempt.ok) {
+        return { previewUrl: prepared.previewUrl, result: bridgeAttempt.result };
       }
+      aiFallbackReason = bridgeAttempt.reason;
     }
   }
 
-  return scanReceiptOffline(file, categories, onProgress, prepared);
+  return scanReceiptOffline(file, categories, onProgress, prepared, aiFallbackReason);
 }

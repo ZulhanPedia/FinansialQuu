@@ -376,7 +376,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
   const engineLabel =
     scanResult?.engine === 'gemini_ai'
-      ? 'Gemini Vision AI'
+      ? `Gemini AI (${scanResult.modelUsed || 'gemini-3.5-flash-lite'})`
       : 'OCR Offline (Lokal di Perangkat)';
 
   return (
@@ -566,6 +566,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                           ? `${receiptItems.length} barang terbaca — edit di bawah jika ada harga kurang pas.`
                           : 'Tambahkan rincian barang di bawah bila perlu.'}
                       </p>
+                      {scanResult.engine === 'offline_ocr' && scanResult.aiFallbackReason && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-lg px-2 py-1 mt-1 leading-snug">
+                          Info AI: {scanResult.aiFallbackReason}
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}

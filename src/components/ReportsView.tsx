@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Receipt, TrendingDown, TrendingUp } from 'lucide-react';
+import { Banknote, Landmark, Receipt, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
 import { Category, Transaction, Wallet } from '../types/finance';
-import { formatIDR, formatShortDate } from '../utils/format';
+import { computeWalletBalance, formatIDR, formatShortDate } from '../utils/format';
 import {
   DonutChart,
   DonutSlice,
@@ -39,6 +39,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [breakdownType, setBreakdownType] = useState<'expense' | 'income'>('expense');
   const [selectedMonth, setSelectedMonth] = useState(recentKeys[recentKeys.length - 1]);
 
+  const spendableWallets = useMemo(
+    () => wallets.filter((w) => !w.excludeFromSpendable),
+    [wallets]
+  );
+
   const monthlyTrend: MonthlyTrendPoint[] = useMemo(() => {
     const savingsWalletIds = new Set(
       wallets.filter((w) => w.excludeFromSpendable || w.type === 'savings').map((w) => w.id)
@@ -47,11 +52,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return recentKeys.map((key) => {
       const mIdx = parseInt(key.split('-')[1], 10) - 1;
       const monthTx = transactions.filter((t) => t.date.startsWith(key));
+      const txUpToMonth = transactions.filter((t) => t.date.slice(0, 7) <= key);
       const income = monthTx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
       const expense = monthTx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
       const savings = monthTx
         .filter((t) => t.type === 'transfer' && t.toWalletId && savingsWalletIds.has(t.toWalletId))
         .reduce((s, t) => s + t.amount, 0);
+      const remainingBalance = spendableWallets.reduce(
+        (sum, w) => sum + computeWalletBalance(w, txUpToMonth),
+        0
+      );
 
       return {
         monthKey: key,
@@ -59,9 +69,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         income,
         expense,
         savings,
+        remainingBalance,
       };
     });
-  }, [transactions, wallets, recentKeys]);
+  }, [transactions, wallets, spendableWallets, recentKeys]);
 
   const monthOptions = useMemo(() => {
     const set = new Set<string>(recentKeys);
@@ -73,6 +84,54 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     () => transactions.filter((t) => t.date.startsWith(selectedMonth)),
     [transactions, selectedMonth]
   );
+
+  const txBeforeSelectedMonth = useMemo(
+    () => transactions.filter((t) => t.date.slice(0, 7) < selectedMonth),
+    [transactions, selectedMonth]
+  );
+
+  const txUpToSelectedMonth = useMemo(
+    () => transactions.filter((t) => t.date.slice(0, 7) <= selectedMonth),
+    [transactions, selectedMonth]
+  );
+
+  const startingSpendableBalance = useMemo(
+    () =>
+      spendableWallets.reduce(
+        (sum, w) => sum + computeWalletBalance(w, txBeforeSelectedMonth),
+        0
+      ),
+    [spendableWallets, txBeforeSelectedMonth]
+  );
+
+  const remainingSpendableBalance = useMemo(
+    () =>
+      spendableWallets.reduce(
+        (sum, w) => sum + computeWalletBalance(w, txUpToSelectedMonth),
+        0
+      ),
+    [spendableWallets, txUpToSelectedMonth]
+  );
+
+  const walletGroupTotals = useMemo(() => {
+    const calc = (filterFn: (w: Wallet) => boolean) => {
+      const matched = wallets.filter(filterFn);
+      const total = matched.reduce(
+        (sum, w) => sum + computeWalletBalance(w, txUpToSelectedMonth),
+        0
+      );
+      return { count: matched.length, total };
+    };
+    return {
+      cash: calc((w) => w.type === 'cash' && !w.excludeFromSpendable),
+      bank: calc((w) => w.type === 'bank' && !w.excludeFromSpendable),
+      ewallet: calc((w) => w.type === 'ewallet' && !w.excludeFromSpendable),
+      otherSpendable: calc(
+        (w) => !w.excludeFromSpendable && w.type !== 'cash' && w.type !== 'bank' && w.type !== 'ewallet'
+      ),
+      savingsTotal: calc((w) => w.excludeFromSpendable || w.type === 'savings' || w.type === 'investment'),
+    };
+  }, [wallets, txUpToSelectedMonth]);
 
   const selectedIncome = useMemo(
     () => selectedMonthTx.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
@@ -93,12 +152,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       .reduce((s, t) => s + t.amount, 0);
   }, [selectedMonthTx, wallets]);
 
+  const savingsRateDenominator = selectedIncome > 0 ? selectedIncome : Math.max(0, startingSpendableBalance);
   const savingsRate =
-    selectedIncome > 0
-      ? Math.round(
-          ((selectedSavings + Math.max(0, selectedIncome - selectedExpense - selectedSavings)) /
-            selectedIncome) *
-            100
+    savingsRateDenominator > 0
+      ? Math.min(
+          100,
+          Math.round(
+            ((selectedSavings +
+              (selectedIncome > 0
+                ? Math.max(0, selectedIncome - selectedExpense - selectedSavings)
+                : 0)) /
+              savingsRateDenominator) *
+              100
+          )
         )
       : 0;
 
@@ -136,7 +202,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return items.sort((a, b) => b.value - a.value);
   }, [selectedMonthTx, breakdownType, categories]);
 
-  const sparkValues = monthlyTrend.map((m) => Math.max(0, m.income - m.expense));
+  const sparkValues = monthlyTrend.map((m) =>
+    Math.max(0, typeof m.remainingBalance === 'number' ? m.remainingBalance : m.income - m.expense)
+  );
 
   const receiptTransactions = useMemo(
     () =>
@@ -154,7 +222,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             Laporan Keuangan
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Lihat pemasukan, pengeluaran, dan kebiasaan belanja Anda setiap bulan
+            Menghitung total saldo dompet, bank, pemasukan, &amp; pengeluaran Anda
           </p>
         </div>
 
@@ -174,13 +242,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* Top KPI Cards with Sparkline */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">Sisa Uang Bulan ({selectedMonth})</p>
-            <p className="text-lg font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums mt-1">
-              {hideBalances ? 'Rp •••••••' : formatIDR(selectedIncome - selectedExpense)}
+          <div className="min-w-0">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Sisa Uang Bulan ({selectedMonth})
             </p>
-            <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium mt-0.5">
-              Perkembangan 6 bulan terakhir
+            <p
+              className={`text-lg font-extrabold tabular-nums mt-1 ${
+                remainingSpendableBalance < 0
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-zinc-900 dark:text-zinc-100'
+              }`}
+            >
+              {hideBalances ? 'Rp •••••••' : formatIDR(remainingSpendableBalance)}
+            </p>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5 leading-snug">
+              {hideBalances
+                ? 'Saldo awal dompet + Masuk − Keluar'
+                : `Dompet awal ${formatIDR(startingSpendableBalance, true)} + Masuk ${formatIDR(selectedIncome, true)} − Keluar ${formatIDR(selectedExpense, true)}`}
             </p>
           </div>
           <MiniSparkline values={sparkValues} color="#2563EB" />
@@ -189,10 +267,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Bagian yang Ditabung</p>
           <p className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
-            {savingsRate}% dari pemasukan
+            {savingsRate}% {selectedIncome > 0 ? 'dari pemasukan' : 'dari saldo awal'}
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
-            Uang ditabung: {hideBalances ? '••••' : formatIDR(selectedSavings)}
+            Setor bulan ini: {hideBalances ? '••••' : formatIDR(selectedSavings)} · Total tabungan:{' '}
+            {hideBalances ? '••••' : formatIDR(walletGroupTotals.savingsTotal.total, true)}
           </p>
         </div>
 
@@ -226,6 +305,101 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Ringkasan Gabungan Semua Bank, Dompet Digital, dan Tunai */}
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+              Total Saldo Semua Sumber Dana ({selectedMonth})
+            </h2>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Menggabungkan seluruh saldo rekening bank, dompet digital, dan uang tunai Anda
+            </p>
+          </div>
+          <span className="text-sm font-extrabold text-blue-600 dark:text-blue-400 tabular-nums">
+            {hideBalances ? 'Rp •••••••' : formatIDR(remainingSpendableBalance)}
+          </span>
+        </div>
+
+        <div
+          className={`grid grid-cols-1 gap-2.5 ${
+            walletGroupTotals.otherSpendable.count > 0
+              ? 'sm:grid-cols-2 lg:grid-cols-4'
+              : 'sm:grid-cols-3'
+          }`}
+        >
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-800 px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Banknote className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  Tunai ({walletGroupTotals.cash.count})
+                </p>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">Uang fisik</p>
+              </div>
+            </div>
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+              {hideBalances ? '••••' : formatIDR(walletGroupTotals.cash.total)}
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-800 px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Landmark className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  Rekening Bank ({walletGroupTotals.bank.count})
+                </p>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">BRI, BNI, BCA, dll</p>
+              </div>
+            </div>
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+              {hideBalances ? '••••' : formatIDR(walletGroupTotals.bank.total)}
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-800 px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  Dompet Digital ({walletGroupTotals.ewallet.count})
+                </p>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">GoPay, SeaBank, DANA</p>
+              </div>
+            </div>
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+              {hideBalances ? '••••' : formatIDR(walletGroupTotals.ewallet.total)}
+            </span>
+          </div>
+
+          {walletGroupTotals.otherSpendable.count > 0 && (
+            <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/70 dark:border-zinc-800 px-3 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
+                  <Landmark className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                    Lainnya ({walletGroupTotals.otherSpendable.count})
+                  </p>
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400">Simpanan aktif</p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
+                {hideBalances ? '••••' : formatIDR(walletGroupTotals.otherSpendable.total)}
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
 
       <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-5 space-y-3">
         <div>

@@ -127,6 +127,7 @@ export interface MonthlyTrendPoint {
   income: number;
   expense: number;
   savings: number;
+  remainingBalance?: number;
 }
 
 export const MonthlyBarTrendChart: React.FC<{
@@ -138,6 +139,10 @@ export const MonthlyBarTrendChart: React.FC<{
     1_000_000,
     ...data.flatMap((d) => [d.income, d.expense, d.savings])
   );
+  const hasRemainingSeries = data.some((d) => typeof d.remainingBalance === 'number');
+  const maxTrendVal = hasRemainingSeries
+    ? Math.max(1_000_000, ...data.map((d) => Math.max(0, d.remainingBalance || 0)))
+    : maxVal;
 
   const chartHeight = 160;
   const chartWidth = 480;
@@ -146,12 +151,15 @@ export const MonthlyBarTrendChart: React.FC<{
   const usableHeight = chartHeight - padY * 2;
   const stepX = data.length > 1 ? (chartWidth - padX * 2) / (data.length - 1) : 0;
 
-  // Trend line tracks net cashflow or income growth
+  // Trend line tracks cumulative remaining cash balance (or net cashflow fallback)
   const trendPoints = data
     .map((d, idx) => {
       const x = data.length === 1 ? chartWidth / 2 : padX + idx * stepX;
-      const net = Math.max(0, d.income - d.expense);
-      const y = padY + usableHeight - (net / maxVal) * usableHeight;
+      const net =
+        typeof d.remainingBalance === 'number'
+          ? Math.max(0, d.remainingBalance)
+          : Math.max(0, d.income - d.expense);
+      const y = padY + usableHeight - (net / maxTrendVal) * usableHeight;
       return `${x},${y}`;
     })
     .join(' ');
@@ -175,6 +183,11 @@ export const MonthlyBarTrendChart: React.FC<{
             <span className="text-blue-600 dark:text-blue-400 font-medium">
               Tabung: {hideBalances ? '••••' : formatIDR(activePoint.savings, true)}
             </span>
+            {typeof activePoint.remainingBalance === 'number' && (
+              <span className="text-zinc-800 dark:text-zinc-200 font-semibold">
+                Sisa Kas: {hideBalances ? '••••' : formatIDR(activePoint.remainingBalance, true)}
+              </span>
+            )}
           </div>
         </div>
       )}

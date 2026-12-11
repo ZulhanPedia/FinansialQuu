@@ -198,14 +198,23 @@ function extractJsonFromGeminiText(rawText) {
   }
 }
 
-function callGeminiBridge(payload) {
+function buildModelPayload(basePayload, model) {
+  var cloned = JSON.parse(JSON.stringify(basePayload || {}));
+  if (cloned.generationConfig && model.indexOf('gemini-4-') === 0) {
+    delete cloned.generationConfig.temperature;
+  }
+  return cloned;
+}
+
+function callGeminiBridge(payload, preferredModels) {
   var apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
   if (!apiKey) {
     return { ok: false, noKey: true, error: 'GEMINI_API_KEY belum diisi pada Properti Skrip Apps Script.' };
   }
 
   var isAqKey = apiKey.indexOf('AQ.') === 0;
-  var models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  var defaultModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+  var models = (Array.isArray(preferredModels) && preferredModels.length > 0) ? preferredModels : defaultModels;
   var endpoints = [
     {
       label: 'Google AI Studio',
@@ -229,9 +238,12 @@ function callGeminiBridge(payload) {
   for (var e = 0; e < endpoints.length; e++) {
     var ep = endpoints[e];
     var epLastErr = '';
+    var sawTransient503 = false;
     for (var i = 0; i < models.length; i++) {
-      var model = models[i];
+      var model = String(models[i] || '').trim();
+      if (!model) continue;
       var url = ep.buildUrl(model);
+      var modelPayload = buildModelPayload(payload, model);
 
       var res = UrlFetchApp.fetch(url, {
         method: 'post',
@@ -239,7 +251,7 @@ function callGeminiBridge(payload) {
         headers: {
           'x-goog-api-key': apiKey
         },
-        payload: JSON.stringify(payload),
+        payload: JSON.stringify(modelPayload),
         muteHttpExceptions: true
       });
       var code = res.getResponseCode();
@@ -260,13 +272,48 @@ function callGeminiBridge(payload) {
       } catch (errParse) {}
 
       epLastErr = model + ' [' + ep.label + '] (' + code + ')' + errDetail;
-      if (code !== 429 && code !== 404 && code !== 400 && code !== 401 && code !== 403) {
-        return { ok: false, keyMode: ep.label, error: 'Gagal memanggil ' + epLastErr };
+      if (code === 503 || code === 500 || code === 502 || code === 504 || code === 429) {
+        sawTransient503 = true;
       }
-      if (code === 401 || code === 403 || (code === 400 && /API key not valid|API_KEY_INVALID/i.test(errDetail))) {
+
+      var isKeyRejected = code === 401 || code === 403 || (code === 400 && /API key not valid|API_KEY_INVALID/i.test(errDetail));
+      if (isKeyRejected) {
         break;
       }
+
+      var isRetryableAcrossModels =
+        code === 503 ||
+        code === 500 ||
+        code === 502 ||
+        code === 504 ||
+        code === 429 ||
+        code === 404 ||
+        code === 400;
+
+      if (!isRetryableAcrossModels) {
+        return { ok: false, keyMode: ep.label, error: 'Gagal memanggil ' + epLastErr };
+      }
     }
+
+    if (sawTransient503) {
+      Utilities.sleep(900);
+      var retryModel = 'gemini-4-hydrogen';
+      var retryRes = UrlFetchApp.fetch(ep.buildUrl(retryModel), {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
+        payload: JSON.stringify(buildModelPayload(payload, retryModel)),
+        muteHttpExceptions: true
+      });
+      var retryCode = retryRes.getResponseCode();
+      var retryText = retryRes.getContentText() || '{}';
+      if (retryCode >= 200 && retryCode < 300) {
+        var parsedRetry = JSON.parse(retryText);
+        var candRetry = parsedRetry.candidates && parsedRetry.candidates[0] && parsedRetry.candidates[0].content && parsedRetry.candidates[0].content.parts && parsedRetry.candidates[0].content.parts[0] ? parsedRetry.candidates[0].content.parts[0].text : '{}';
+        return { ok: true, modelUsed: retryModel, keyMode: ep.label, data: extractJsonFromGeminiText(candRetry) };
+      }
+    }
+
     if (epLastErr) {
       endpointErrors.push(epLastErr);
     }
@@ -319,7 +366,7 @@ function handleAppsScriptGeminiParse(body) {
       responseMimeType: 'application/json',
       temperature: 0.1
     }
-  });
+  }, body.models);
 }
 
 function handleAppsScriptGeminiReceiptScan(body) {
@@ -371,7 +418,7 @@ function handleAppsScriptGeminiReceiptScan(body) {
         required: ['amount', 'items']
       }
     }
-  });
+  }, body.models);
 }
 
 function replaceSheetRows(sheet, headers, rows) {

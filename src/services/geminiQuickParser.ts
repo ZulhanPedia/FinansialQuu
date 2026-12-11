@@ -156,30 +156,28 @@ function normalizeGeminiPayload(
   };
 }
 
-async function tryAppsScriptGeminiBridge(
+async function callAppsScriptQuickParseOnce(
+  webAppUrl: string,
   trimmed: string,
   wallets: Wallet[],
   categories: Category[],
   forcedType: TransactionType | undefined,
-  syncConfig: SyncConfig | undefined,
-  localFallback: ParsedQuickCommand
-): Promise<GeminiQuickParseResponse | null> {
-  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
-  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
-    return null;
-  }
-
+  syncConfig: SyncConfig,
+  localFallback: ParsedQuickCommand,
+  models: string[]
+): Promise<{ result: GeminiQuickParseResponse | null; retryable: boolean }> {
   try {
     const res = await fetch(webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'gemini_parse',
-        pin: syncConfig?.secretPin.trim() || '',
+        pin: syncConfig.secretPin.trim() || '',
         text: trimmed,
         forcedType: forcedType || undefined,
         wallets: wallets.map((w) => ({ id: w.id, name: w.name, type: w.type })),
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+        models,
       }),
     });
 
@@ -193,26 +191,77 @@ async function tryAppsScriptGeminiBridge(
 
     if (payload.ok && payload.data) {
       return {
-        ok: true,
-        source: 'gemini',
-        modelUsed: payload.modelUsed,
-        parsed: normalizeGeminiPayload(payload.data, localFallback, wallets, categories, forcedType),
+        retryable: false,
+        result: {
+          ok: true,
+          source: 'gemini',
+          modelUsed: payload.modelUsed,
+          parsed: normalizeGeminiPayload(payload.data, localFallback, wallets, categories, forcedType),
+        },
       };
     }
 
     if (payload.noKey) {
-      return null;
+      return { retryable: false, result: null };
     }
 
+    const errMsg = payload.error || 'Gagal menganalisa perintah melalui Apps Script.';
+    const retryable = /\b(503|500|502|504|429)\b|high demand|unavailable|overloaded|temporarily|try again/i.test(
+      errMsg
+    );
     return {
-      ok: false,
-      source: 'local',
-      parsed: localFallback,
-      error: payload.error || 'Gagal menganalisa perintah melalui Apps Script.',
+      retryable,
+      result: {
+        ok: false,
+        source: 'local',
+        parsed: localFallback,
+        error: errMsg,
+      },
     };
   } catch {
+    return { retryable: false, result: null };
+  }
+}
+
+async function tryAppsScriptGeminiBridge(
+  trimmed: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forcedType: TransactionType | undefined,
+  syncConfig: SyncConfig | undefined,
+  localFallback: ParsedQuickCommand
+): Promise<GeminiQuickParseResponse | null> {
+  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
+  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/') || !syncConfig) {
     return null;
   }
+
+  const first = await callAppsScriptQuickParseOnce(
+    webAppUrl,
+    trimmed,
+    wallets,
+    categories,
+    forcedType,
+    syncConfig,
+    localFallback,
+    ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']
+  );
+  if (first.result?.ok || !first.retryable) {
+    return first.result;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const second = await callAppsScriptQuickParseOnce(
+    webAppUrl,
+    trimmed,
+    wallets,
+    categories,
+    forcedType,
+    syncConfig,
+    localFallback,
+    ['gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite']
+  );
+  return second.result;
 }
 
 export async function parseQuickCommandWithGemini(

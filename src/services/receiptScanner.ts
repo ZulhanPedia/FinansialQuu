@@ -593,29 +593,41 @@ async function tryServerGeminiReceipt(
   }
 }
 
-async function tryAppsScriptGeminiReceipt(
+const RECEIPT_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+];
+
+function isTransientGeminiBusyError(msg: string): boolean {
+  return /\b(503|500|502|504|429)\b|high demand|unavailable|overloaded|temporarily|try again/i.test(
+    msg
+  );
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callAppsScriptReceiptOnce(
   aiImageBase64: string,
   categories: Category[],
-  syncConfig?: SyncConfig
-): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string }> {
-  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
-  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/')) {
-    return {
-      ok: false,
-      reason: 'URL Google Apps Script belum diatur di menu Google Sheets.',
-    };
-  }
-
+  syncConfig: SyncConfig,
+  models: string[]
+): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string; retryable: boolean }> {
+  const webAppUrl = syncConfig.webAppUrl.trim();
   try {
     const res = await fetch(webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'gemini_scan_receipt',
-        pin: syncConfig?.secretPin.trim() || '',
+        pin: syncConfig.secretPin.trim() || '',
         imageBase64: aiImageBase64,
         mimeType: 'image/jpeg',
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+        models,
       }),
     });
     const text = await res.text();
@@ -625,6 +637,7 @@ async function tryAppsScriptGeminiReceipt(
     } catch {
       return {
         ok: false,
+        retryable: false,
         reason: 'Respons Apps Script tidak valid (pastikan akses Web App diatur ke "Siapa saja").',
       };
     }
@@ -640,6 +653,7 @@ async function tryAppsScriptGeminiReceipt(
     if (/aksi post tidak dikenal/i.test(rawErr)) {
       return {
         ok: false,
+        retryable: false,
         reason:
           'Kode Apps Script di Google Spreadsheet masih versi lama. Salin kode terbaru dari menu Google Sheets lalu buat Deployment Baru.',
       };
@@ -647,20 +661,77 @@ async function tryAppsScriptGeminiReceipt(
     if (payload.noKey) {
       return {
         ok: false,
+        retryable: false,
         reason:
           'GEMINI_API_KEY belum terbaca di Properti Skrip Google Apps Script (Project Settings -> Script Properties).',
       };
     }
     return {
       ok: false,
+      retryable: isTransientGeminiBusyError(rawErr),
       reason: rawErr || 'Gagal memanggil Gemini AI lewat Google Apps Script.',
     };
   } catch {
     return {
       ok: false,
+      retryable: true,
       reason: 'Gagal terhubung ke Google Apps Script (periksa koneksi internet atau URL Web App).',
     };
   }
+}
+
+async function tryAppsScriptGeminiReceipt(
+  aiImageBase64: string,
+  categories: Category[],
+  syncConfig?: SyncConfig,
+  onProgress?: (statusText: string) => void
+): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string }> {
+  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
+  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/') || !syncConfig) {
+    return {
+      ok: false,
+      reason: 'URL Google Apps Script belum diatur di menu Google Sheets.',
+    };
+  }
+
+  const firstAttempt = await callAppsScriptReceiptOnce(
+    aiImageBase64,
+    categories,
+    syncConfig,
+    RECEIPT_GEMINI_MODELS
+  );
+  if (firstAttempt.ok) {
+    return firstAttempt;
+  }
+
+  if (firstAttempt.retryable) {
+    onProgress?.('Server Gemini 3.5 sedang padat, beralih ke Gemini 4 Hydrogen...');
+    await waitMs(1400);
+    const rotatedModels = [
+      'gemini-4-hydrogen',
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-3.5-flash-lite',
+    ];
+    const secondAttempt = await callAppsScriptReceiptOnce(
+      aiImageBase64,
+      categories,
+      syncConfig,
+      rotatedModels
+    );
+    if (secondAttempt.ok) {
+      return secondAttempt;
+    }
+    if (/503|high demand/i.test(secondAttempt.reason)) {
+      return {
+        ok: false,
+        reason: `${secondAttempt.reason} Tips: Salin ulang Kode Script (.gs) terbaru di menu Google Sheets lalu Terapkan -> Deployment Baru agar otomatis pindah ke model cadangan saat sibuk.`,
+      };
+    }
+    return { ok: false, reason: secondAttempt.reason };
+  }
+
+  return { ok: false, reason: firstAttempt.reason };
 }
 
 export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Promise<{
@@ -671,54 +742,70 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
 }> {
   const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
   if (webAppUrl && webAppUrl.startsWith('https://script.google.com/')) {
-    try {
-      const url = `${webAppUrl}?action=test_gemini&pin=${encodeURIComponent(
-        syncConfig?.secretPin.trim() || ''
-      )}`;
-      const res = await fetch(url, { method: 'GET' });
-      const text = await res.text();
-      let payload: RawGeminiReceiptResponse;
+    const runSinglePing = async (): Promise<{
+      ok: boolean;
+      modelUsed?: string;
+      keyMode?: string;
+      message: string;
+      retryable?: boolean;
+    }> => {
       try {
-        payload = JSON.parse(text) as RawGeminiReceiptResponse;
+        const url = `${webAppUrl}?action=test_gemini&pin=${encodeURIComponent(
+          syncConfig?.secretPin.trim() || ''
+        )}`;
+        const res = await fetch(url, { method: 'GET' });
+        const text = await res.text();
+        let payload: RawGeminiReceiptResponse;
+        try {
+          payload = JSON.parse(text) as RawGeminiReceiptResponse;
+        } catch {
+          return {
+            ok: false,
+            message: 'Respons Apps Script tidak valid. Pastikan Deployment Web App sudah versi terbaru.',
+          };
+        }
+
+        if (payload.ok) {
+          return {
+            ok: true,
+            modelUsed: payload.modelUsed,
+            keyMode: payload.keyMode,
+            message: `API Gemini aktif: ${payload.modelUsed || 'gemini-3.5-flash-lite'}${
+              payload.keyMode ? ` (${payload.keyMode})` : ''
+            }.`,
+          };
+        }
+        if (/aksi get tidak dikenal/i.test(payload.error || '')) {
+          return {
+            ok: false,
+            message: 'Kode Apps Script masih versi lama. Salin kode terbaru di menu Google Sheets & Deploy ulang.',
+          };
+        }
+        if (payload.noKey) {
+          return {
+            ok: false,
+            message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script Anda.',
+          };
+        }
+        const errMsg = payload.error || 'Gagal menguji API Gemini lewat Google Sheets.';
+        return {
+          ok: false,
+          retryable: isTransientGeminiBusyError(errMsg),
+          message: errMsg,
+        };
       } catch {
         return {
           ok: false,
-          message: 'Respons Apps Script tidak valid. Pastikan Deployment Web App sudah versi terbaru.',
+          retryable: true,
+          message: 'Gagal terhubung ke Google Apps Script. Periksa internet atau URL Web App.',
         };
       }
+    };
 
-      if (payload.ok) {
-        return {
-          ok: true,
-          modelUsed: payload.modelUsed,
-          keyMode: payload.keyMode,
-          message: `API Gemini aktif: ${payload.modelUsed || 'gemini-3.5-flash-lite'}${
-            payload.keyMode ? ` (${payload.keyMode})` : ''
-          }.`,
-        };
-      }
-      if (/aksi get tidak dikenal/i.test(payload.error || '')) {
-        return {
-          ok: false,
-          message: 'Kode Apps Script masih versi lama. Salin kode terbaru di menu Google Sheets & Deploy ulang.',
-        };
-      }
-      if (payload.noKey) {
-        return {
-          ok: false,
-          message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script Anda.',
-        };
-      }
-      return {
-        ok: false,
-        message: payload.error || 'Gagal menguji API Gemini lewat Google Sheets.',
-      };
-    } catch {
-      return {
-        ok: false,
-        message: 'Gagal terhubung ke Google Apps Script. Periksa internet atau URL Web App.',
-      };
-    }
+    const first = await runSinglePing();
+    if (first.ok || !first.retryable) return first;
+    await waitMs(1200);
+    return runSinglePing();
   }
 
   if (!isNativeCapacitorRuntime()) {
@@ -821,18 +908,19 @@ export async function scanReceiptHybrid(
   if (!isOnline) {
     aiFallbackReason = 'Perangkat sedang offline — menggunakan OCR lokal.';
   } else if (hasAppsScriptUrl) {
-    onProgress?.('Menganalisa struk dengan Gemini 3.5 Flash Lite (Google Sheets)...');
+    onProgress?.('Menganalisa struk dengan Gemini AI (Google Sheets)...');
     const bridgeAttempt = await tryAppsScriptGeminiReceipt(
       prepared.aiImageBase64,
       categories,
-      syncConfig
+      syncConfig,
+      onProgress
     );
     if (bridgeAttempt.ok) {
       return { previewUrl: prepared.previewUrl, result: bridgeAttempt.result };
     }
     aiFallbackReason = bridgeAttempt.reason;
   } else {
-    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini 3.5 Flash Lite...');
+    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini AI...');
     const serverAttempt = await tryServerGeminiReceipt(prepared.aiImageBase64, categories);
     if (serverAttempt.ok) {
       return { previewUrl: prepared.previewUrl, result: serverAttempt.result };

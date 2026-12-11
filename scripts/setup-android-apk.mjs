@@ -483,10 +483,9 @@ const rootBuildGradlePath = path.join(androidRoot, 'build.gradle');
 if (fs.existsSync(rootBuildGradlePath)) {
   let rootGradle = fs.readFileSync(rootBuildGradlePath, 'utf8');
   if (!rootGradle.includes('maven-central.storage-download.googleapis.com')) {
-    rootGradle = rootGradle.replace(
-      /mavenCentral()/g,
-      'maven { url "https://maven-central.storage-download.googleapis.com/maven2" }\n        mavenCentral()'
-    );
+    rootGradle = rootGradle
+      .split('mavenCentral()')
+      .join('maven { url "https://maven-central.storage-download.googleapis.com/maven2" }\n        mavenCentral()');
     fs.writeFileSync(rootBuildGradlePath, rootGradle, 'utf8');
   }
 }

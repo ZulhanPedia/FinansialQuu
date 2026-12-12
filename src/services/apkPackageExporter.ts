@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { FINANSIALKU_APPS_SCRIPT } from './appsScriptCode';
+import { FINANSIALKU_APPS_SCRIPT } from './appsScriptCode.ts';
 
 export const FINALSIALQUU_PACKAGE_ID = 'com.zulhanpedia.finansialquu';
 export const FINALSIALQUU_APP_NAME = 'FinansialQuu';

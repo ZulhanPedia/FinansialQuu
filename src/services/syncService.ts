@@ -5,6 +5,7 @@ export interface PingResult {
   spreadsheetName?: string;
   spreadsheetUrl?: string;
   hasGeminiKey?: boolean;
+  aiProviders?: string[];
   timestamp?: string;
   error?: string;
 }

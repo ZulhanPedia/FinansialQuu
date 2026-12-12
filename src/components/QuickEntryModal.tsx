@@ -417,9 +417,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
   const engineLabel =
     scanResult?.engine === 'gemini_ai'
-      ? `Gemini AI (${scanResult.modelUsed || 'gemini-3.5-flash-lite'}${
-          scanResult.keyMode ? ` · ${scanResult.keyMode}` : ''
-        })`
+      ? scanResult.keyMode || 'AI Cloud'
       : 'OCR Offline (Lokal di Perangkat)';
 
   return (
@@ -530,7 +528,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                       </p>
                       <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
                         {hasSheetsBridge
-                          ? 'Gemini AI + Fallback Otomatis (Google Sheets)'
+                          ? 'AI Vision Otomatis (Google Sheets)'
                           : 'Baca barang, toko, & total belanja'}
                       </p>
                     </div>
@@ -576,7 +574,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                     }}
                     className="w-3.5 h-3.5 accent-blue-600"
                   />
-                  Kunci scan ke Gemini AI (nonaktifkan OCR acak jika AI gagal)
+                  Kunci scan ke AI (nonaktifkan OCR acak jika AI gagal)
                 </label>
 
                 <input

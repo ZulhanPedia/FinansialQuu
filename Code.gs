@@ -21,7 +21,7 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('FinansialQuu')
     .addItem('Siapkan Semua Tab Otomatis', 'ensureAllSheets')
-    .addItem('Tes Koneksi Gemini AI', 'tesKoneksiGemini')
+    .addItem('Tes Koneksi AI (Gemini / ChatGPT / Claude)', 'tesKoneksiGemini')
     .addToUi();
 }
 
@@ -113,13 +113,17 @@ function doGet(e) {
     var action = params.action || 'ping';
 
     if (action === 'ping') {
-      var hasKey = Boolean(String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim());
+      var providers = resolveAiProviders();
+      var providerLabels = providers.map(function(p) {
+        return p.type === 'openai' ? 'ChatGPT' : p.type === 'claude' ? 'Claude' : 'Gemini AI';
+      });
       return jsonOut({
         ok: true,
         service: 'FinansialQuu Spreadsheet Bridge',
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        hasGeminiKey: hasKey,
+        hasGeminiKey: providers.length > 0,
+        aiProviders: providerLabels,
         timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
       });
     }
@@ -133,7 +137,7 @@ function doGet(e) {
       });
     }
 
-    if (action === 'test_gemini') {
+    if (action === 'test_gemini' || action === 'test_ai') {
       return jsonOut(tesKoneksiGemini());
     }
 
@@ -166,15 +170,15 @@ function doPost(e) {
       });
     }
 
-    if (action === 'gemini_parse') {
+    if (action === 'gemini_parse' || action === 'ai_parse') {
       return jsonOut(handleAppsScriptGeminiParse(body));
     }
 
-    if (action === 'gemini_scan_receipt') {
+    if (action === 'gemini_scan_receipt' || action === 'ai_scan_receipt') {
       return jsonOut(handleAppsScriptGeminiReceiptScan(body));
     }
 
-    if (action === 'test_gemini' || action === 'gemini_test') {
+    if (action === 'test_gemini' || action === 'gemini_test' || action === 'test_ai') {
       return jsonOut(tesKoneksiGemini());
     }
 
@@ -198,6 +202,39 @@ function extractJsonFromGeminiText(rawText) {
   }
 }
 
+function classifyAiKeyType(rawKey) {
+  var key = String(rawKey || '').trim();
+  if (!key) return '';
+  if (key.indexOf('sk-ant-') === 0) return 'claude';
+  if (key.indexOf('sk-') === 0) return 'openai';
+  return 'gemini';
+}
+
+function resolveAiProviders() {
+  var props = PropertiesService.getScriptProperties();
+  var list = [];
+  var seen = {};
+
+  function pushKey(forcedType, rawKey) {
+    var key = String(rawKey || '').trim();
+    if (!key) return;
+    var type = forcedType || classifyAiKeyType(key);
+    if (!type) return;
+    var sig = type + ':' + key;
+    if (seen[sig]) return;
+    seen[sig] = true;
+    list.push({ type: type, apiKey: key });
+  }
+
+  pushKey('', props.getProperty('AI_API_KEY'));
+  pushKey('', props.getProperty('GEMINI_API_KEY'));
+  pushKey('openai', props.getProperty('OPENAI_API_KEY'));
+  pushKey('claude', props.getProperty('ANTHROPIC_API_KEY'));
+  pushKey('claude', props.getProperty('CLAUDE_API_KEY'));
+
+  return list;
+}
+
 function buildModelPayload(basePayload, model) {
   var cloned = JSON.parse(JSON.stringify(basePayload || {}));
   if (cloned.generationConfig && model.indexOf('gemini-4-') === 0) {
@@ -206,12 +243,7 @@ function buildModelPayload(basePayload, model) {
   return cloned;
 }
 
-function callGeminiBridge(payload, preferredModels) {
-  var apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
-  if (!apiKey) {
-    return { ok: false, noKey: true, error: 'GEMINI_API_KEY belum diisi pada Properti Skrip Apps Script.' };
-  }
-
+function callGeminiProvider(apiKey, req, preferredModels) {
   var isAqKey = apiKey.indexOf('AQ.') === 0;
   var defaultModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
   var models = (Array.isArray(preferredModels) && preferredModels.length > 0) ? preferredModels : defaultModels;
@@ -233,6 +265,30 @@ function callGeminiBridge(payload, preferredModels) {
     });
   }
 
+  var userParts = [{ text: req.userText }];
+  if (req.imageBase64) {
+    userParts.push({
+      inlineData: {
+        mimeType: req.mimeType || 'image/jpeg',
+        data: req.imageBase64
+      }
+    });
+  }
+
+  var genConfig = {
+    responseMimeType: 'application/json',
+    temperature: typeof req.temperature === 'number' ? req.temperature : 0.1
+  };
+  if (req.responseSchema) {
+    genConfig.responseSchema = req.responseSchema;
+  }
+
+  var basePayload = {
+    systemInstruction: { parts: [{ text: req.systemText }] },
+    contents: [{ role: 'user', parts: userParts }],
+    generationConfig: genConfig
+  };
+
   var endpointErrors = [];
 
   for (var e = 0; e < endpoints.length; e++) {
@@ -243,7 +299,7 @@ function callGeminiBridge(payload, preferredModels) {
       var model = String(models[i] || '').trim();
       if (!model) continue;
       var url = ep.buildUrl(model);
-      var modelPayload = buildModelPayload(payload, model);
+      var modelPayload = buildModelPayload(basePayload, model);
 
       var res = UrlFetchApp.fetch(url, {
         method: 'post',
@@ -260,7 +316,7 @@ function callGeminiBridge(payload, preferredModels) {
       if (code >= 200 && code < 300) {
         var parsedBody = JSON.parse(rawResText);
         var candText = parsedBody.candidates && parsedBody.candidates[0] && parsedBody.candidates[0].content && parsedBody.candidates[0].content.parts && parsedBody.candidates[0].content.parts[0] ? parsedBody.candidates[0].content.parts[0].text : '{}';
-        return { ok: true, modelUsed: model, keyMode: ep.label, data: extractJsonFromGeminiText(candText) };
+        return { ok: true, keyMode: 'Gemini AI · ' + ep.label, data: extractJsonFromGeminiText(candText) };
       }
 
       var errDetail = '';
@@ -271,7 +327,7 @@ function callGeminiBridge(payload, preferredModels) {
         }
       } catch (errParse) {}
 
-      epLastErr = model + ' [' + ep.label + '] (' + code + ')' + errDetail;
+      epLastErr = 'Gemini AI [' + ep.label + '] (' + code + ')' + errDetail;
       if (code === 503 || code === 500 || code === 502 || code === 504 || code === 429) {
         sawTransient503 = true;
       }
@@ -302,7 +358,7 @@ function callGeminiBridge(payload, preferredModels) {
         method: 'post',
         contentType: 'application/json',
         headers: { 'x-goog-api-key': apiKey },
-        payload: JSON.stringify(buildModelPayload(payload, retryModel)),
+        payload: JSON.stringify(buildModelPayload(basePayload, retryModel)),
         muteHttpExceptions: true
       });
       var retryCode = retryRes.getResponseCode();
@@ -310,7 +366,7 @@ function callGeminiBridge(payload, preferredModels) {
       if (retryCode >= 200 && retryCode < 300) {
         var parsedRetry = JSON.parse(retryText);
         var candRetry = parsedRetry.candidates && parsedRetry.candidates[0] && parsedRetry.candidates[0].content && parsedRetry.candidates[0].content.parts && parsedRetry.candidates[0].content.parts[0] ? parsedRetry.candidates[0].content.parts[0].text : '{}';
-        return { ok: true, modelUsed: retryModel, keyMode: ep.label, data: extractJsonFromGeminiText(candRetry) };
+        return { ok: true, keyMode: 'Gemini AI · ' + ep.label, data: extractJsonFromGeminiText(candRetry) };
       }
     }
 
@@ -318,22 +374,176 @@ function callGeminiBridge(payload, preferredModels) {
       endpointErrors.push(epLastErr);
     }
   }
-  return { ok: false, error: 'Gagal memanggil Gemini AI: ' + (endpointErrors.join(' | ') || 'Tidak ada respons') };
+  return { ok: false, error: endpointErrors.join(' | ') || 'Gemini AI tidak merespons.' };
+}
+
+function callOpenAiProvider(apiKey, req) {
+  var models = ['gpt-4o-mini', 'gpt-4o'];
+  var userContent = req.imageBase64
+    ? [
+        { type: 'text', text: req.userText },
+        {
+          type: 'image_url',
+          image_url: {
+            url: 'data:' + (req.mimeType || 'image/jpeg') + ';base64,' + req.imageBase64,
+            detail: 'high'
+          }
+        }
+      ]
+    : req.userText;
+
+  var lastErr = '';
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
+    var res = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: {
+        Authorization: 'Bearer ' + apiKey
+      },
+      payload: JSON.stringify({
+        model: model,
+        temperature: typeof req.temperature === 'number' ? req.temperature : 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: req.systemText },
+          { role: 'user', content: userContent }
+        ]
+      }),
+      muteHttpExceptions: true
+    });
+
+    var code = res.getResponseCode();
+    var rawText = res.getContentText() || '{}';
+    if (code >= 200 && code < 300) {
+      var parsed = JSON.parse(rawText);
+      var msgText = parsed.choices && parsed.choices[0] && parsed.choices[0].message ? parsed.choices[0].message.content : '{}';
+      return { ok: true, keyMode: 'ChatGPT · OpenAI', data: extractJsonFromGeminiText(msgText) };
+    }
+
+    var errDetail = '';
+    try {
+      var errObj = JSON.parse(rawText);
+      if (errObj && errObj.error && errObj.error.message) {
+        errDetail = ' - ' + errObj.error.message;
+      }
+    } catch (e) {}
+    lastErr = 'ChatGPT OpenAI (' + code + ')' + errDetail;
+
+    if (code === 401 || code === 403) {
+      break;
+    }
+  }
+  return { ok: false, error: lastErr || 'ChatGPT OpenAI tidak merespons.' };
+}
+
+function callClaudeProvider(apiKey, req) {
+  var models = ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest'];
+  var userContent = req.imageBase64
+    ? [
+        {
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: req.mimeType || 'image/jpeg',
+            data: req.imageBase64
+          }
+        },
+        { type: 'text', text: req.userText }
+      ]
+    : req.userText;
+
+  var lastErr = '';
+  for (var i = 0; i < models.length; i++) {
+    var model = models[i];
+    var res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      payload: JSON.stringify({
+        model: model,
+        max_tokens: 1500,
+        system: req.systemText + ' WAJIB balas HANYA dengan objek JSON valid tanpa markdown atau teks tambahan.',
+        messages: [{ role: 'user', content: userContent }]
+      }),
+      muteHttpExceptions: true
+    });
+
+    var code = res.getResponseCode();
+    var rawText = res.getContentText() || '{}';
+    if (code >= 200 && code < 300) {
+      var parsed = JSON.parse(rawText);
+      var blocks = parsed.content || [];
+      var msgText = '{}';
+      for (var b = 0; b < blocks.length; b++) {
+        if (blocks[b] && blocks[b].type === 'text' && blocks[b].text) {
+          msgText = blocks[b].text;
+          break;
+        }
+      }
+      return { ok: true, keyMode: 'Claude · Anthropic', data: extractJsonFromGeminiText(msgText) };
+    }
+
+    var errDetail = '';
+    try {
+      var errObj = JSON.parse(rawText);
+      if (errObj && errObj.error && errObj.error.message) {
+        errDetail = ' - ' + errObj.error.message;
+      }
+    } catch (e) {}
+    lastErr = 'Claude Anthropic (' + code + ')' + errDetail;
+
+    if (code === 401 || code === 403) {
+      break;
+    }
+  }
+  return { ok: false, error: lastErr || 'Claude Anthropic tidak merespons.' };
+}
+
+function callUnifiedAiBridge(req, preferredGeminiModels) {
+  var providers = resolveAiProviders();
+  if (!providers || providers.length === 0) {
+    return {
+      ok: false,
+      noKey: true,
+      error: 'API Key AI belum diisi pada Properti Skrip Apps Script (GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, atau AI_API_KEY).'
+    };
+  }
+
+  var errors = [];
+  for (var i = 0; i < providers.length; i++) {
+    var p = providers[i];
+    var res;
+    if (p.type === 'openai') {
+      res = callOpenAiProvider(p.apiKey, req);
+    } else if (p.type === 'claude') {
+      res = callClaudeProvider(p.apiKey, req);
+    } else {
+      res = callGeminiProvider(p.apiKey, req, preferredGeminiModels);
+    }
+
+    if (res && res.ok) {
+      return res;
+    }
+    if (res && res.error) {
+      errors.push(res.error);
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'Gagal memanggil AI: ' + (errors.join(' | ') || 'Tidak ada respons')
+  };
 }
 
 function tesKoneksiGemini() {
-  var result = callGeminiBridge({
-    systemInstruction: {
-      parts: [{ text: 'Balas hanya dengan JSON {"status":"ok","pesan":"Koneksi Gemini berhasil"}' }]
-    },
-    contents: [{
-      role: 'user',
-      parts: [{ text: 'Tes koneksi API key.' }]
-    }],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0
-    }
+  var result = callUnifiedAiBridge({
+    systemText: 'Balas hanya dengan JSON {"status":"ok","pesan":"Koneksi AI berhasil"}',
+    userText: 'Tes koneksi API key.',
+    temperature: 0
   });
   Logger.log(JSON.stringify(result));
   return result;
@@ -352,20 +562,10 @@ function handleAppsScriptGeminiParse(body) {
     'Daftar kategori tersedia: ' + JSON.stringify(body.categories || [])
   ].filter(Boolean).join('\n');
 
-  return callGeminiBridge({
-    systemInstruction: {
-      parts: [{
-        text: 'Kamu asisten pencatat keuangan berbahasa Indonesia untuk FinansialQuu. Ekstrak perintah catat transaksi singkat ke JSON murni tanpa markdown dengan field: kind ("transaction"|"initial_balance"), type ("expense"|"income"|"transfer"), amount (integer), title (string), note (string), paymentMethod (string), matchedWalletId (string), suggestedWalletName (string), suggestedWalletType ("cash"|"bank"|"ewallet"|"savings"), toWalletId (string), suggestedToWalletName (string), suggestedToWalletType ("cash"|"bank"|"ewallet"|"savings"), matchedCategoryId (string), suggestedCategoryName (string), suggestedCategoryIcon (string). Aturan: Jika memindahkan dana/saldo antar dompet (misal "pindah/memindahkan dana dari seabank ke tunai", "tarik tunai seabank", "setor tunai bca"), pakai type="transfer" dengan matchedWalletId/suggestedWalletName (asal) dan toWalletId/suggestedToWalletName (tujuan). "saldo <dompet> <nominal>" atau "saldo awal <dompet> <nominal>" pakai kind="initial_balance". gopay, seabank, blu, dana, shopeepay, ovo, linkaja, jago = "ewallet"; bri, bni, btn, livin, mandiri, bca, bsi = "bank".'
-      }]
-    },
-    contents: [{
-      role: 'user',
-      parts: [{ text: promptLines }]
-    }],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.1
-    }
+  return callUnifiedAiBridge({
+    systemText: 'Kamu asisten pencatat keuangan berbahasa Indonesia untuk FinansialQuu. Ekstrak perintah catat transaksi singkat ke JSON murni tanpa markdown dengan field: kind ("transaction"|"initial_balance"), type ("expense"|"income"|"transfer"), amount (integer), title (string), note (string), paymentMethod (string), matchedWalletId (string), suggestedWalletName (string), suggestedWalletType ("cash"|"bank"|"ewallet"|"savings"), toWalletId (string), suggestedToWalletName (string), suggestedToWalletType ("cash"|"bank"|"ewallet"|"savings"), matchedCategoryId (string), suggestedCategoryName (string), suggestedCategoryIcon (string). Aturan: Jika memindahkan dana/saldo antar dompet (misal "pindah/memindahkan dana dari seabank ke tunai", "tarik tunai seabank", "setor tunai bca"), pakai type="transfer" dengan matchedWalletId/suggestedWalletName (asal) dan toWalletId/suggestedToWalletName (tujuan). "saldo <dompet> <nominal>" atau "saldo awal <dompet> <nominal>" pakai kind="initial_balance". gopay, seabank, blu, dana, shopeepay, ovo, linkaja, jago = "ewallet"; bri, bni, btn, livin, mandiri, bca, bsi = "bank".',
+    userText: promptLines,
+    temperature: 0.1
   }, body.models);
 }
 
@@ -377,46 +577,35 @@ function handleAppsScriptGeminiReceiptScan(body) {
   var mimeType = String(body.mimeType || 'image/jpeg');
   var expenseCats = (body.categories || []).filter(function(c) { return c.type === 'expense'; });
 
-  return callGeminiBridge({
-    systemInstruction: {
-      parts: [{
-        text: 'Kamu pembaca struk belanja berbahasa Indonesia untuk FinansialQuu. Analisa foto struk ke JSON murni terstruktur. Aturan PENTING: (1) amount HARUS Grand Total belanja sebenarnya yang dibayar (rupiah bulat positif, BUKAN uang tunai/bayar, kembalian, subtotal, nomor struk, NPWP, atau barcode). (2) items berisi daftar barang belanjaan yang terlihat jelas pada struk: name (nama barang rapi, gabungkan bila struk memecah nama dan baris qty x harga), qty (jumlah bulat minimal 1), price (total harga akhir baris item tersebut dalam rupiah bulat positif). (3) Jangan mengarang atau menebak barang yang tidak ada di struk.'
-      }]
-    },
-    contents: [{
-      role: 'user',
-      parts: [
-        { text: 'Analisa foto struk belanja ini. Kategori pengeluaran tersedia: ' + JSON.stringify(expenseCats) },
-        { inlineData: { mimeType: mimeType, data: base64 } }
-      ]
-    }],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          merchant: { type: 'STRING' },
-          date: { type: 'STRING' },
-          time: { type: 'STRING' },
-          amount: { type: 'INTEGER' },
-          paymentMethod: { type: 'STRING' },
-          suggestedCategoryId: { type: 'STRING' },
+  return callUnifiedAiBridge({
+    systemText: 'Kamu pembaca struk belanja berbahasa Indonesia untuk FinansialQuu. Analisa foto struk dan balas HANYA JSON murni dengan struktur persis: {"merchant": string, "date": "YYYY-MM-DD", "time": "HH:mm", "amount": integer, "paymentMethod": string, "suggestedCategoryId": string, "items": [{"name": string, "qty": integer, "price": integer}]}. Aturan PENTING: (1) amount HARUS Grand Total belanja sebenarnya yang dibayar (rupiah bulat positif, BUKAN uang tunai/bayar, kembalian, subtotal, nomor struk, NPWP, atau barcode). (2) items berisi daftar barang belanjaan yang terlihat jelas pada struk: name (nama barang rapi, gabungkan bila struk memecah nama dan baris qty x harga), qty (jumlah bulat minimal 1), price (total harga akhir baris item tersebut dalam rupiah bulat positif). (3) Jangan mengarang atau menebak barang yang tidak ada di struk.',
+    userText: 'Analisa foto struk belanja ini. Kategori pengeluaran tersedia: ' + JSON.stringify(expenseCats),
+    imageBase64: base64,
+    mimeType: mimeType,
+    temperature: 0.1,
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        merchant: { type: 'STRING' },
+        date: { type: 'STRING' },
+        time: { type: 'STRING' },
+        amount: { type: 'INTEGER' },
+        paymentMethod: { type: 'STRING' },
+        suggestedCategoryId: { type: 'STRING' },
+        items: {
+          type: 'ARRAY',
           items: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                name: { type: 'STRING' },
-                qty: { type: 'INTEGER' },
-                price: { type: 'INTEGER' }
-              },
-              required: ['name', 'qty', 'price']
-            }
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              qty: { type: 'INTEGER' },
+              price: { type: 'INTEGER' }
+            },
+            required: ['name', 'qty', 'price']
           }
-        },
-        required: ['amount', 'items']
-      }
+        }
+      },
+      required: ['amount', 'items']
     }
   }, body.models);
 }

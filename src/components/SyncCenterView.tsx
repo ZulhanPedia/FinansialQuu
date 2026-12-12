@@ -58,6 +58,7 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
     status: 'connected' | 'warning' | 'cleared';
     message: string;
     hasGeminiKey?: boolean;
+    aiProviders?: string[];
   } | null>(null);
 
   const isFormDirty =
@@ -128,6 +129,7 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
       setSaveState({
         status: 'connected',
         hasGeminiKey: res.hasGeminiKey,
+        aiProviders: res.aiProviders,
         message: `Spreadsheet "${res.spreadsheetName || 'Google Sheets'}" berhasil terhubung & disimpan.`,
       });
     } else {
@@ -304,6 +306,12 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
                 Klik Terapkan → Deployment Baru → Aplikasi Web (Akses: <strong>Siapa saja</strong>).
               </li>
               <li>Tempel URL Web App di bawah lalu klik Simpan Pengaturan.</li>
+              <li>
+                Opsional AI: tambahkan <code className="font-mono">GEMINI_API_KEY</code>,{' '}
+                <code className="font-mono">OPENAI_API_KEY</code>,{' '}
+                <code className="font-mono">ANTHROPIC_API_KEY</code>, atau{' '}
+                <code className="font-mono">AI_API_KEY</code> di <strong>Project Settings → Script Properties</strong>.
+              </li>
             </ol>
           )}
 
@@ -401,8 +409,8 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
                   {saveState.status === 'connected' && saveState.hasGeminiKey !== undefined && (
                     <p className="text-[11px] opacity-90">
                       {saveState.hasGeminiKey
-                        ? 'GEMINI_API_KEY di Apps Script sudah terdeteksi untuk Scan Struk AI.'
-                        : 'GEMINI_API_KEY belum terdeteksi di Script Properties Apps Script (opsional untuk Scan Struk AI).'}
+                        ? `API Key AI terdeteksi (${saveState.aiProviders?.length ? saveState.aiProviders.join(', ') : 'Aktif'}) untuk Scan Struk & Catat Cepat.`
+                        : 'API Key AI belum diisi di Script Properties Apps Script (opsional: Gemini, ChatGPT, atau Claude).'}
                     </p>
                   )}
                 </div>

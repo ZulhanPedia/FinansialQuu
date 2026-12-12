@@ -663,13 +663,13 @@ async function callAppsScriptReceiptOnce(
         ok: false,
         retryable: false,
         reason:
-          'GEMINI_API_KEY belum terbaca di Properti Skrip Google Apps Script (Project Settings -> Script Properties).',
+          'API Key AI belum terbaca di Properti Skrip Google Apps Script (GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, atau AI_API_KEY).',
       };
     }
     return {
       ok: false,
       retryable: isTransientGeminiBusyError(rawErr),
-      reason: rawErr || 'Gagal memanggil Gemini AI lewat Google Apps Script.',
+      reason: rawErr || 'Gagal memanggil AI lewat Google Apps Script.',
     };
   } catch {
     return {
@@ -705,7 +705,7 @@ async function tryAppsScriptGeminiReceipt(
   }
 
   if (firstAttempt.retryable) {
-    onProgress?.('Server Gemini 3.5 sedang padat, beralih ke Gemini 4 Hydrogen...');
+    onProgress?.('Server AI sedang padat, mencoba jalur cadangan...');
     await waitMs(1400);
     const rotatedModels = [
       'gemini-4-hydrogen',
@@ -770,9 +770,7 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
             ok: true,
             modelUsed: payload.modelUsed,
             keyMode: payload.keyMode,
-            message: `API Gemini aktif: ${payload.modelUsed || 'gemini-3.5-flash-lite'}${
-              payload.keyMode ? ` (${payload.keyMode})` : ''
-            }.`,
+            message: payload.keyMode ? `API AI aktif (${payload.keyMode}).` : 'API AI aktif.',
           };
         }
         if (/aksi get tidak dikenal/i.test(payload.error || '')) {
@@ -784,10 +782,10 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
         if (payload.noKey) {
           return {
             ok: false,
-            message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script Anda.',
+            message: 'API Key AI belum diisi di Script Properties Apps Script (GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, atau AI_API_KEY).',
           };
         }
-        const errMsg = payload.error || 'Gagal menguji API Gemini lewat Google Sheets.';
+        const errMsg = payload.error || 'Gagal menguji API AI lewat Google Sheets.';
         return {
           ok: false,
           retryable: isTransientGeminiBusyError(errMsg),
@@ -820,17 +818,17 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
         return {
           ok: true,
           modelUsed: payload.modelUsed,
-          message: `API Gemini server aktif (${payload.modelUsed || 'gemini-3.5-flash-lite'}).`,
+          message: 'API AI server aktif.',
         };
       }
       return {
         ok: false,
-        message: payload.error || 'API Gemini server belum aktif.',
+        message: payload.error || 'API AI server belum aktif.',
       };
     } catch {
       return {
         ok: false,
-        message: 'Hubungkan Google Sheets dengan GEMINI_API_KEY untuk menguji API.',
+        message: 'Hubungkan Google Sheets dengan API Key AI untuk menguji API.',
       };
     }
   }
@@ -908,7 +906,7 @@ export async function scanReceiptHybrid(
   if (!isOnline) {
     aiFallbackReason = 'Perangkat sedang offline — menggunakan OCR lokal.';
   } else if (hasAppsScriptUrl) {
-    onProgress?.('Menganalisa struk dengan Gemini AI (Google Sheets)...');
+    onProgress?.('Menganalisa struk dengan AI (Google Sheets)...');
     const bridgeAttempt = await tryAppsScriptGeminiReceipt(
       prepared.aiImageBase64,
       categories,
@@ -920,17 +918,17 @@ export async function scanReceiptHybrid(
     }
     aiFallbackReason = bridgeAttempt.reason;
   } else {
-    onProgress?.('Menganalisa daftar barang & total struk dengan Gemini AI...');
+    onProgress?.('Menganalisa daftar barang & total struk dengan AI...');
     const serverAttempt = await tryServerGeminiReceipt(prepared.aiImageBase64, categories);
     if (serverAttempt.ok) {
       return { previewUrl: prepared.previewUrl, result: serverAttempt.result };
     }
     aiFallbackReason =
-      'Google Sheets belum terhubung. Atur URL Apps Script & GEMINI_API_KEY untuk pakai Gemini AI.';
+      'Google Sheets belum terhubung. Atur URL Apps Script & API Key AI di Google Sheets.';
   }
 
   if (options?.lockGeminiAi) {
-    throw new Error(aiFallbackReason || 'Gagal memanggil Gemini AI untuk membaca struk.');
+    throw new Error(aiFallbackReason || 'Gagal memanggil AI untuk membaca struk.');
   }
 
   return scanReceiptOffline(file, categories, onProgress, prepared, aiFallbackReason);

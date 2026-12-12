@@ -337,7 +337,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {isUsingGeminiResult && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
                 <Sparkles className="w-3 h-3" />
-                {aiParsedOverride?.modelUsed === 'gemini-3.5-flash-lite' ? 'AI Hemat' : 'AI'}
+                AI
               </span>
             )}
           </div>

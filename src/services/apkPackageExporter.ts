@@ -907,7 +907,7 @@ export async function downloadTermuxGitHubBundle(): Promise<void> {
           document.body.appendChild(a);
           a.click();
           a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          setTimeout(() => URL.revokeObjectURL(url), 15000);
           return;
         }
       }
@@ -931,5 +931,5 @@ export async function downloadTermuxGitHubBundle(): Promise<void> {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
 }

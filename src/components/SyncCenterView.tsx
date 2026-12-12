@@ -78,8 +78,11 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedUrl = webAppUrl.trim();
+    const cleanedUrl = webAppUrl.replace(/\s+/g, '').trim();
     const cleanedPin = secretPin.trim();
+    if (cleanedUrl !== webAppUrl) {
+      setWebAppUrl(cleanedUrl);
+    }
 
     if (!cleanedUrl) {
       onSaveConfig({
@@ -303,9 +306,10 @@ export const SyncCenterView: React.FC<SyncCenterViewProps> = ({
               <li>Salin kode di bawah, tempel ke Kode.gs, lalu Simpan.</li>
               <li>Pastikan SECRET_PIN sama dengan PIN di form bawah.</li>
               <li>
-                Klik Terapkan → Deployment Baru → Aplikasi Web (Akses: <strong>Siapa saja</strong>).
+                Klik Terapkan → Deployment Baru → Aplikasi Web → <strong>Jalankan sebagai: Saya</strong> →{' '}
+                <strong>Yang memiliki akses: Siapa saja (Anyone)</strong> (wajib, jangan "Hanya saya").
               </li>
-              <li>Tempel URL Web App di bawah lalu klik Simpan Pengaturan.</li>
+              <li>Salin URL Web App yang berakhiran <code className="font-mono">/exec</code>, tempel di bawah, lalu klik Simpan Pengaturan.</li>
               <li>
                 Opsional AI: tambahkan <code className="font-mono">GEMINI_API_KEY</code>,{' '}
                 <code className="font-mono">OPENAI_API_KEY</code>,{' '}

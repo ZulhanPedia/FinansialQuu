@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LogIn, LogOut, UserCheck, X } from 'lucide-react';
 import { AppPreferences } from '../types/finance';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
+import { ModalOverlay } from './ModalOverlay';
 
 interface UserProfileModalProps {
   open: boolean;
@@ -47,13 +48,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 overscroll-none"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Akun Pengguna"
-    >
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl">
+    <ModalOverlay ariaLabel="Akun Pengguna">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl fq-sheet-enter">
         <div className="px-5 py-4 bg-zinc-100/80 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center">
@@ -140,6 +136,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };

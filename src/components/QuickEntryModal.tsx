@@ -27,6 +27,7 @@ import {
 import { formatIDR, generateId, toHHMM, toISODate } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CategoryIcon } from './CategoryIcon';
+import { ModalOverlay } from './ModalOverlay';
 import { RupiahInput } from './RupiahInput';
 
 type QuickEntryTab = 'expense' | 'income' | 'transfer' | 'receipt';
@@ -420,12 +421,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       : 'OCR Offline (Lokal di Perangkat)';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4 overscroll-none fq-backdrop-enter"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Catat Transaksi"
-    >
+    <ModalOverlay align="bottom-sm-center" ariaLabel="Catat Transaksi">
       <div className="relative w-full sm:max-w-lg max-h-[94dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 overflow-hidden shadow-2xl border border-zinc-200 dark:border-zinc-800 fq-sheet-enter">
         {/* Header */}
         <div className="bg-zinc-100/90 dark:bg-zinc-800/80 border-b border-zinc-200 dark:border-zinc-800 px-5 pt-4 pb-5 shrink-0">
@@ -1068,6 +1064,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           </button>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 };

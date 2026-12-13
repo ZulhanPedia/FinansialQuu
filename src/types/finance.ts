@@ -9,6 +9,8 @@ export type MenuId =
   | 'recurring'
   | 'debts'
   | 'categories'
+  | 'calendar'
+  | 'wishlist'
   | 'sync_center'
   | 'spreadsheet_setup'
   | 'preferences';
@@ -139,6 +141,23 @@ export interface DebtRecord {
   payments: DebtPayment[];
 }
 
+export type WishlistPriority = 'high' | 'medium' | 'low';
+export type WishlistStatus = 'planned' | 'bought' | 'cancelled';
+
+export interface WishlistItem {
+  id: string;
+  name: string;
+  targetPrice: number;
+  priority: WishlistPriority;
+  categoryId: string;
+  walletId?: string;
+  targetDate?: string; // YYYY-MM-DD
+  status: WishlistStatus;
+  note?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface SyncQueueItem {
   id: string;
   action: 'upsert_transaction' | 'delete_transaction' | 'sync_snapshot';
@@ -219,6 +238,7 @@ export interface FinanceState {
   budgets: BudgetItem[];
   recurring: RecurringItem[];
   debts: DebtRecord[];
+  wishlist?: WishlistItem[];
   syncQueue: SyncQueueItem[];
   syncLogs: SyncLogEntry[];
   updateLogs: UpdateLogEntry[];

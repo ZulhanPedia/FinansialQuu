@@ -1,11 +1,13 @@
 import React from 'react';
 import {
   CalendarClock,
+  CalendarDays,
   ChevronRight,
   FileSpreadsheet,
   HandCoins,
   PieChart,
   ShieldCheck,
+  ShoppingBag,
   Tags,
   Target,
   Wallet,
@@ -37,8 +39,20 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
         {
           id: 'wallets',
           label: 'Dompet & Rekening',
-          subtitle: 'Bank, dompet digital & Tunai',
+          subtitle: 'Bank, dompet digital & transfer cepat',
           Icon: Wallet,
+        },
+        {
+          id: 'calendar',
+          label: 'Kalender Keuangan',
+          subtitle: 'Arus kas harian, gajian & jatuh tempo',
+          Icon: CalendarDays,
+        },
+        {
+          id: 'wishlist',
+          label: 'Rencana Belanja',
+          subtitle: 'Wishlist & cek kecukupan saldo',
+          Icon: ShoppingBag,
         },
         {
           id: 'savings',

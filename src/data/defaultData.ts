@@ -45,6 +45,7 @@ export const CLEAN_INITIAL_STATE: FinanceState = {
   budgets: [],
   recurring: [],
   debts: [],
+  wishlist: [],
   syncQueue: [],
   syncLogs: [],
   updateLogs: [],
@@ -226,6 +227,19 @@ export const DEMO_FINANCE_STATE: FinanceState = {
       walletId: 'w_bca',
       note: 'Talangan tiket kereta',
       payments: [],
+    },
+  ],
+  wishlist: [
+    {
+      id: 'wish_1',
+      name: 'Sepatu Lari Harian',
+      targetPrice: 650_000,
+      priority: 'medium',
+      categoryId: 'cat_belanja',
+      walletId: 'w_bca',
+      status: 'planned',
+      note: 'Tunggu promo akhir bulan',
+      createdAt: '2026-12-05T10:00:00Z',
     },
   ],
   preferences: {

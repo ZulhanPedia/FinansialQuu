@@ -47,7 +47,7 @@ export interface PullResult {
   data?: Partial<
     Pick<
       FinanceState,
-      'transactions' | 'wallets' | 'goals' | 'budgets' | 'recurring' | 'debts' | 'categories'
+      'transactions' | 'wallets' | 'goals' | 'budgets' | 'recurring' | 'debts' | 'categories' | 'wishlist'
     >
   >;
   error?: string;
@@ -309,6 +309,7 @@ export async function pushFinanceSnapshot(
           budgets: state.budgets,
           recurring: state.recurring,
           debts: state.debts,
+          wishlist: state.wishlist || [],
         },
       }),
     });

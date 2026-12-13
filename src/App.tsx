@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   Download,
   FileSpreadsheet,
@@ -14,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   Tags,
   Target,
   Wallet as WalletIcon,
@@ -25,6 +27,7 @@ import {
   lookupLocalAccountCredentials,
 } from './components/AuthGateScreen';
 import { BudgetingView } from './components/BudgetingView';
+import { CalendarView } from './components/CalendarView';
 import { CategoriesView } from './components/CategoriesView';
 import { DashboardView } from './components/DashboardView';
 import { DebtsView } from './components/DebtsView';
@@ -40,6 +43,7 @@ import { SyncCenterView } from './components/SyncCenterView';
 import { TransactionsView } from './components/TransactionsView';
 import { UserProfileModal } from './components/UserProfileModal';
 import { WalletsView } from './components/WalletsView';
+import { WishlistView } from './components/WishlistView';
 import {
   APP_VERSION,
   CLEAN_INITIAL_STATE,
@@ -76,6 +80,8 @@ import {
   TransactionType,
   UpdateLogEntry,
   Wallet,
+  WalletType,
+  WishlistItem,
 } from './types/finance';
 import { computeWalletBalance, formatIDR, generateId, toHHMM, toISODate } from './utils/format';
 import { markModalClosingForNavigation } from './utils/useModalBackHandler';
@@ -121,6 +127,8 @@ const SUB_MENUS: MenuId[] = [
   'recurring',
   'debts',
   'categories',
+  'calendar',
+  'wishlist',
   'sync_center',
   'spreadsheet_setup',
   'preferences',
@@ -150,6 +158,8 @@ const MENU_TITLES: Record<MenuId, string> = {
   recurring: 'Tagihan & Gaji Rutin',
   debts: 'Utang & Piutang',
   categories: 'Daftar Kategori',
+  calendar: 'Kalender Keuangan',
+  wishlist: 'Rencana Belanja',
   sync_center: 'Google Sheets',
   spreadsheet_setup: 'Google Sheets',
   preferences: 'Pengaturan & PIN',
@@ -223,6 +233,17 @@ export function App() {
           let loadedWallets = rawWallets.length > 0 ? rawWallets : DEFAULT_WALLETS;
           let loadedCategories = rawCategories.length > 0 ? rawCategories : DEFAULT_CATEGORIES;
 
+          if (!localStorage.getItem('fq_seabank_ewallet_fix_v1')) {
+            loadedWallets = loadedWallets.map((w) => {
+              const norm = w.name.trim().toLowerCase().replace(/\s+/g, '');
+              if (norm === 'seabank' && w.type === 'bank') {
+                return { ...w, type: 'ewallet' as const };
+              }
+              return w;
+            });
+            localStorage.setItem('fq_seabank_ewallet_fix_v1', '1');
+          }
+
           if (!hasSeededDefaults) {
             const merged = mergeDefaultWalletsAndCategories(rawWallets, rawCategories);
             loadedWallets = merged.wallets;
@@ -278,6 +299,7 @@ export function App() {
             ...parsed,
             wallets: loadedWallets,
             categories: loadedCategories,
+            wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : [],
             updateLogs: upgradeLog,
             syncConfig: mergedSyncConfig,
             updateConfig: {
@@ -791,6 +813,7 @@ export function App() {
           budgets: res.data?.budgets || prev.budgets,
           recurring: res.data?.recurring || prev.recurring,
           debts: res.data?.debts || prev.debts,
+          wishlist: Array.isArray(res.data?.wishlist) ? res.data.wishlist : prev.wishlist || [],
           syncQueue: [],
           syncConfig: {
             ...prev.syncConfig,
@@ -1319,6 +1342,162 @@ export function App() {
     showToast(`Catatan saldo ${wallet.name} disesuaikan.`);
   };
 
+  const handleUpdateWallet = (params: {
+    id: string;
+    name: string;
+    type: WalletType;
+    color: string;
+    initialBalance: number;
+    adjustViaTransaction?: { actualBalance: number };
+  }) => {
+    const existing = state.wallets.find((w) => w.id === params.id);
+    if (!existing) return;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    let extraTx: Transaction | null = null;
+
+    if (params.adjustViaTransaction) {
+      const current = computeWalletBalance(existing, state.transactions);
+      const diff = params.adjustViaTransaction.actualBalance - current;
+      if (diff !== 0) {
+        const isIncome = diff > 0;
+        const catId = isIncome
+          ? state.categories.find((c) => c.type === 'income')?.id || 'cat_bonus'
+          : state.categories.find((c) => c.type === 'expense')?.id || 'cat_belanja';
+        extraTx = {
+          id: generateId('tx'),
+          type: isIncome ? 'income' : 'expense',
+          amount: Math.abs(diff),
+          categoryId: catId,
+          walletId: params.id,
+          date: toISODate(now),
+          time: toHHMM(now),
+          note: `Koreksi saldo ${params.name}`,
+          syncStatus: 'pending',
+          updatedAt: nowIso,
+        };
+      }
+    }
+
+    setState((prev) => ({
+      ...prev,
+      wallets: prev.wallets.map((w) =>
+        w.id === params.id
+          ? {
+              ...w,
+              name: params.name,
+              type: params.type,
+              color: params.color,
+              initialBalance: params.adjustViaTransaction
+                ? w.initialBalance
+                : params.initialBalance,
+            }
+          : w
+      ),
+      transactions: extraTx ? [extraTx, ...prev.transactions] : prev.transactions,
+      syncQueue: extraTx
+        ? [
+            {
+              id: generateId('sq'),
+              action: 'upsert_transaction' as const,
+              entityId: extraTx.id,
+              label: `Koreksi saldo ${params.name} (${formatIDR(extraTx.amount)})`,
+              createdAt: nowIso,
+            },
+            ...prev.syncQueue,
+          ]
+        : prev.syncQueue,
+    }));
+    setAutoSyncTick((n) => n + 1);
+    showToast(`Dompet ${params.name} berhasil diperbarui.`);
+  };
+
+  const handleQuickTransfer = (params: {
+    fromWalletId: string;
+    toWalletId: string;
+    amount: number;
+    adminFee?: number;
+    note?: string;
+  }) => {
+    if (!params.fromWalletId || !params.toWalletId || params.fromWalletId === params.toWalletId) {
+      showToast('Pilih dua dompet yang berbeda untuk transfer.');
+      return;
+    }
+    if (!Number.isFinite(params.amount) || params.amount <= 0) return;
+
+    const fromW = state.wallets.find((w) => w.id === params.fromWalletId);
+    const toW = state.wallets.find((w) => w.id === params.toWalletId);
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const txId = generateId('tx');
+
+    const transferTx: Transaction = {
+      id: txId,
+      type: 'transfer',
+      amount: params.amount,
+      title: `Transfer ${fromW?.name || 'Asal'} → ${toW?.name || 'Tujuan'}`,
+      paymentMethod: `${fromW?.name || 'Asal'} → ${toW?.name || 'Tujuan'}`,
+      categoryId: 'transfer',
+      walletId: params.fromWalletId,
+      toWalletId: params.toWalletId,
+      date: toISODate(now),
+      time: toHHMM(now),
+      note: params.note || `Pindah saldo ke ${toW?.name || 'dompet tujuan'}`,
+      syncStatus: 'pending',
+      updatedAt: nowIso,
+    };
+
+    const extraTxs: Transaction[] = [transferTx];
+    const extraQueue = [
+      {
+        id: generateId('sq'),
+        action: 'upsert_transaction' as const,
+        entityId: txId,
+        label: `Transfer ${fromW?.name || ''} → ${toW?.name || ''} (${formatIDR(params.amount)})`,
+        createdAt: nowIso,
+      },
+    ];
+
+    if (params.adminFee && params.adminFee > 0) {
+      const feeId = generateId('tx');
+      const feeCatId =
+        state.categories.find((c) => c.id === 'cat_tagihan')?.id ||
+        state.categories.find((c) => c.type === 'expense')?.id ||
+        'cat_lainnya';
+      extraTxs.unshift({
+        id: feeId,
+        type: 'expense',
+        amount: params.adminFee,
+        title: `Biaya Admin Transfer (${fromW?.name || ''})`,
+        categoryId: feeCatId,
+        walletId: params.fromWalletId,
+        date: toISODate(now),
+        time: toHHMM(now),
+        note: `Admin transfer ke ${toW?.name || ''}`,
+        syncStatus: 'pending',
+        updatedAt: nowIso,
+      });
+      extraQueue.unshift({
+        id: generateId('sq'),
+        action: 'upsert_transaction' as const,
+        entityId: feeId,
+        label: `Biaya admin transfer (${formatIDR(params.adminFee)})`,
+        createdAt: nowIso,
+      });
+    }
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [...extraTxs, ...prev.transactions],
+      syncQueue: [...extraQueue, ...prev.syncQueue],
+    }));
+    setAutoSyncTick((n) => n + 1);
+    showToast(
+      `Berhasil pindah ${formatIDR(params.amount)} dari ${fromW?.name || 'Asal'} ke ${toW?.name || 'Tujuan'}.`
+    );
+  };
+
   const handleLogRecurringNow = (item: RecurringItem) => {
     const now = new Date();
     const nowIso = now.toISOString();
@@ -1533,6 +1712,8 @@ export function App() {
       title: 'Atur Uang',
       items: [
         { id: 'wallets', label: 'Dompet & Rekening', Icon: WalletIcon },
+        { id: 'calendar', label: 'Kalender Keuangan', Icon: CalendarDays },
+        { id: 'wishlist', label: 'Rencana Belanja', Icon: ShoppingBag },
         { id: 'budgeting', label: 'Batas Pengeluaran', Icon: PieChart },
         { id: 'recurring', label: 'Tagihan & Gaji Rutin', Icon: CalendarClock },
         { id: 'debts', label: 'Utang & Piutang', Icon: HandCoins },
@@ -1942,23 +2123,8 @@ export function App() {
                 setAutoSyncTick((n) => n + 1);
                 showToast(`Dompet ${w.name} ditambahkan.`);
               }}
-              onSaveInitialBalances={(updates, newWallets = []) => {
-                setState((prev) => {
-                  const updateMap = new Map(updates.map((u) => [u.id, u.initialBalance]));
-                  const updated = prev.wallets.map((w) =>
-                    updateMap.has(w.id)
-                      ? { ...w, initialBalance: updateMap.get(w.id)! }
-                      : w
-                  );
-                  const created = newWallets.map((nw) => ({ ...nw, id: generateId('w') }));
-                  return {
-                    ...prev,
-                    wallets: [...updated, ...created],
-                  };
-                });
-                setAutoSyncTick((n) => n + 1);
-                showToast('Saldo awal dompet berhasil disimpan.');
-              }}
+              onUpdateWallet={handleUpdateWallet}
+              onQuickTransfer={handleQuickTransfer}
               onToggleExclude={(id) => {
                 setState((prev) => ({
                   ...prev,
@@ -1978,6 +2144,137 @@ export function App() {
                 }));
                 setAutoSyncTick((n) => n + 1);
                 showToast('Dompet dihapus.');
+              }}
+            />
+          )}
+
+          {activeMenu === 'calendar' && (
+            <CalendarView
+              transactions={state.transactions}
+              categories={state.categories}
+              wallets={state.wallets}
+              recurring={state.recurring}
+              debts={state.debts}
+              paydayStartDay={state.preferences.paydayStartDay}
+              hideBalances={state.preferences.hideBalances}
+              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
+              onQuickAdd={() => setQuickModal({ open: true, editing: null })}
+              onLogRecurringNow={handleLogRecurringNow}
+            />
+          )}
+
+          {activeMenu === 'wishlist' && (
+            <WishlistView
+              items={state.wishlist || []}
+              wallets={state.wallets}
+              transactions={state.transactions}
+              categories={state.categories}
+              hideBalances={state.preferences.hideBalances}
+              onAddItem={(item) => {
+                const newItem: WishlistItem = {
+                  ...item,
+                  id: generateId('wish'),
+                  status: 'planned',
+                  createdAt: new Date().toISOString(),
+                };
+                setState((prev) => ({
+                  ...prev,
+                  wishlist: [newItem, ...(prev.wishlist || [])],
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast(`Rencana "${item.name}" ditambahkan.`);
+              }}
+              onUpdateItem={(updated) => {
+                setState((prev) => ({
+                  ...prev,
+                  wishlist: (prev.wishlist || []).map((w) =>
+                    w.id === updated.id ? updated : w
+                  ),
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast(`Rencana "${updated.name}" diperbarui.`);
+              }}
+              onMarkBought={({ item, walletId, recordTransaction }) => {
+                const now = new Date();
+                const nowIso = now.toISOString();
+                let newTx: Transaction | null = null;
+                if (recordTransaction && walletId) {
+                  const catId =
+                    item.categoryId ||
+                    state.categories.find((c) => c.type === 'expense')?.id ||
+                    'cat_belanja';
+                  newTx = {
+                    id: generateId('tx'),
+                    type: 'expense',
+                    amount: item.targetPrice,
+                    title: item.name,
+                    categoryId: catId,
+                    walletId,
+                    date: toISODate(now),
+                    time: toHHMM(now),
+                    note: item.note ? `Wishlist: ${item.note}` : 'Dibeli dari Rencana Belanja',
+                    syncStatus: 'pending',
+                    updatedAt: nowIso,
+                  };
+                }
+                setState((prev) => ({
+                  ...prev,
+                  transactions: newTx ? [newTx, ...prev.transactions] : prev.transactions,
+                  wishlist: (prev.wishlist || []).map((w) =>
+                    w.id === item.id
+                      ? { ...w, status: 'bought', resolvedAt: nowIso }
+                      : w
+                  ),
+                  syncQueue: newTx
+                    ? [
+                        {
+                          id: generateId('sq'),
+                          action: 'upsert_transaction' as const,
+                          entityId: newTx.id,
+                          label: `Beli Wishlist: ${item.name} (${formatIDR(item.targetPrice)})`,
+                          createdAt: nowIso,
+                        },
+                        ...prev.syncQueue,
+                      ]
+                    : prev.syncQueue,
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast(
+                  recordTransaction
+                    ? `"${item.name}" ditandai terbeli & dicatat ke pengeluaran.`
+                    : `"${item.name}" ditandai sudah dibeli.`
+                );
+              }}
+              onChangeStatus={(id, status) => {
+                const nowIso = new Date().toISOString();
+                setState((prev) => ({
+                  ...prev,
+                  wishlist: (prev.wishlist || []).map((w) =>
+                    w.id === id
+                      ? {
+                          ...w,
+                          status,
+                          resolvedAt: status === 'planned' ? undefined : nowIso,
+                        }
+                      : w
+                  ),
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast(
+                  status === 'cancelled'
+                    ? 'Rencana dibatalkan — lumayan makin hemat!'
+                    : status === 'planned'
+                      ? 'Rencana dikembalikan ke daftar aktif.'
+                      : 'Status rencana diperbarui.'
+                );
+              }}
+              onDeleteItem={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  wishlist: (prev.wishlist || []).filter((w) => w.id !== id),
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast('Rencana belanja dihapus.');
               }}
             />
           )}

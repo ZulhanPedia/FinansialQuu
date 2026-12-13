@@ -126,6 +126,19 @@ const SUB_MENUS: MenuId[] = [
   'preferences',
 ];
 
+const ROOT_TAB_ORDER: MenuId[] = ['dashboard', 'transactions', 'reports', 'more'];
+
+function resolveNavTransition(fromMenu: MenuId, toMenu: MenuId): 'right' | 'left' | 'up' {
+  if (SUB_MENUS.includes(toMenu)) return 'up';
+  if (SUB_MENUS.includes(fromMenu)) return 'left';
+  const fromIdx = ROOT_TAB_ORDER.indexOf(fromMenu);
+  const toIdx = ROOT_TAB_ORDER.indexOf(toMenu);
+  if (fromIdx !== -1 && toIdx !== -1) {
+    return toIdx >= fromIdx ? 'right' : 'left';
+  }
+  return 'right';
+}
+
 const MENU_TITLES: Record<MenuId, string> = {
   dashboard: 'Beranda',
   transactions: 'Catatan Keuangan',
@@ -288,6 +301,8 @@ export function App() {
   });
 
   const [activeMenu, setActiveMenuRaw] = useState<MenuId>('dashboard');
+  const [navTransition, setNavTransition] = useState<'none' | 'right' | 'left' | 'up'>('none');
+  const [fabPulse, setFabPulse] = useState(0);
   const activeMenuRef = useRef<MenuId>('dashboard');
   const lastRootMenuRef = useRef<MenuId>('more');
   const swipeRef = useRef<{ x: number; y: number; time: number; ignored: boolean } | null>(null);
@@ -308,6 +323,7 @@ export function App() {
       const stateMenu = event.state?.fqMenu as MenuId | undefined;
       if (stateMenu) {
         if (stateMenu !== activeMenuRef.current) {
+          setNavTransition(resolveNavTransition(activeMenuRef.current, stateMenu));
           activeMenuRef.current = stateMenu;
           setActiveMenuRaw(stateMenu);
         }
@@ -318,6 +334,7 @@ export function App() {
           ? lastRootMenuRef.current || 'more'
           : 'dashboard';
         window.history.replaceState({ fqMenu: fallback }, '');
+        setNavTransition(resolveNavTransition(activeMenuRef.current, fallback));
         activeMenuRef.current = fallback;
         setActiveMenuRaw(fallback);
       }
@@ -358,6 +375,7 @@ export function App() {
       }
     }
 
+    setNavTransition(resolveNavTransition(curr, resolvedMenu));
     activeMenuRef.current = resolvedMenu;
     setActiveMenuRaw(resolvedMenu);
   }, []);
@@ -1585,14 +1603,14 @@ export function App() {
                     key={id}
                     type="button"
                     onClick={() => navigateTo(id)}
-                    className={`w-full min-h-[34px] px-2.5 py-1 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors ${
+                    className={`w-full min-h-[34px] px-2.5 py-1 rounded-lg text-xs flex items-center justify-between gap-2 transition-all duration-200 active:scale-[0.98] ${
                       active
-                        ? 'bg-blue-600 text-white font-semibold'
+                        ? 'bg-blue-600 text-white font-semibold shadow-sm shadow-blue-600/25 translate-x-0.5'
                         : 'text-zinc-700 dark:text-zinc-300 font-medium hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <Icon className={`w-4 h-4 shrink-0 transition-transform duration-200 ${active ? 'scale-110' : ''}`} />
                       <span className="truncate">{label}</span>
                     </span>
                   </button>
@@ -1801,6 +1819,18 @@ export function App() {
               </div>
             )}
 
+          <div
+            key={activeMenu}
+            className={
+              navTransition === 'right'
+                ? 'fq-page-right'
+                : navTransition === 'left'
+                  ? 'fq-page-left'
+                  : navTransition === 'up'
+                    ? 'fq-page-up'
+                    : ''
+            }
+          >
           {activeMenu === 'dashboard' && (
             <DashboardView
               wallets={state.wallets}
@@ -2112,6 +2142,7 @@ export function App() {
               onLoadDemo={() => setState(DEMO_FINANCE_STATE)}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -2123,64 +2154,106 @@ export function App() {
         <button
           type="button"
           onClick={() => navigateTo('dashboard')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+          className={`group h-full flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all duration-200 active:scale-90 ${
             activeMenu === 'dashboard'
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'text-blue-600 dark:text-blue-400 font-bold'
+              : 'text-zinc-500 dark:text-zinc-400 font-semibold'
           }`}
         >
-          <Home className="w-5 h-5" />
+          <span
+            className={`w-11 h-7 rounded-full flex items-center justify-center transition-all duration-250 ${
+              activeMenu === 'dashboard'
+                ? 'bg-blue-600/15 dark:bg-blue-500/20 shadow-xs ring-1 ring-blue-500/25 fq-nav-pop'
+                : 'group-hover:bg-zinc-200/60 dark:group-hover:bg-zinc-800/60'
+            }`}
+          >
+            <Home className="w-[18px] h-[18px]" />
+          </span>
           <span>Beranda</span>
         </button>
 
         <button
           type="button"
           onClick={() => navigateTo('transactions')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+          className={`group h-full flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all duration-200 active:scale-90 ${
             activeMenu === 'transactions'
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'text-blue-600 dark:text-blue-400 font-bold'
+              : 'text-zinc-500 dark:text-zinc-400 font-semibold'
           }`}
         >
-          <ListOrdered className="w-5 h-5" />
+          <span
+            className={`w-11 h-7 rounded-full flex items-center justify-center transition-all duration-250 ${
+              activeMenu === 'transactions'
+                ? 'bg-blue-600/15 dark:bg-blue-500/20 shadow-xs ring-1 ring-blue-500/25 fq-nav-pop'
+                : 'group-hover:bg-zinc-200/60 dark:group-hover:bg-zinc-800/60'
+            }`}
+          >
+            <ListOrdered className="w-[18px] h-[18px]" />
+          </span>
           <span>Transaksi</span>
         </button>
 
         {/* Center Raised + Button */}
         <div className="flex items-center justify-center">
           <button
+            key={fabPulse}
             type="button"
-            onClick={() => setQuickModal({ open: true, editing: null })}
+            onClick={() => {
+              setFabPulse((n) => n + 1);
+              setQuickModal({ open: true, editing: null });
+            }}
             aria-label="Catat Transaksi Cepat"
-            className="-mt-6 w-13 h-13 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-900/25 flex items-center justify-center active:scale-95 transition-transform border-4 border-[#ECEEF1] dark:border-[#111215]"
+            className={`-mt-6 w-13 h-13 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/35 flex items-center justify-center active:scale-90 hover:scale-105 transition-all duration-200 border-4 border-[#ECEEF1] dark:border-[#111215] ${
+              fabPulse > 0 ? 'fq-fab-pop' : ''
+            }`}
           >
-            <Plus className="w-6 h-6 stroke-[2.5]" />
+            <Plus
+              className={`w-6 h-6 stroke-[2.5] transition-transform duration-300 ${
+                quickModal.open ? 'rotate-45' : 'rotate-0'
+              }`}
+            />
           </button>
         </div>
 
         <button
           type="button"
           onClick={() => navigateTo('reports')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+          className={`group h-full flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all duration-200 active:scale-90 ${
             activeMenu === 'reports'
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'text-blue-600 dark:text-blue-400 font-bold'
+              : 'text-zinc-500 dark:text-zinc-400 font-semibold'
           }`}
         >
-          <BarChart3 className="w-5 h-5" />
+          <span
+            className={`w-11 h-7 rounded-full flex items-center justify-center transition-all duration-250 ${
+              activeMenu === 'reports'
+                ? 'bg-blue-600/15 dark:bg-blue-500/20 shadow-xs ring-1 ring-blue-500/25 fq-nav-pop'
+                : 'group-hover:bg-zinc-200/60 dark:group-hover:bg-zinc-800/60'
+            }`}
+          >
+            <BarChart3 className="w-[18px] h-[18px]" />
+          </span>
           <span>Laporan</span>
         </button>
 
         <button
           type="button"
           onClick={() => navigateTo('more')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+          className={`group h-full flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all duration-200 active:scale-90 ${
             activeMenu === 'more' || isSubMenu
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'text-zinc-500 dark:text-zinc-400'
+              ? 'text-blue-600 dark:text-blue-400 font-bold'
+              : 'text-zinc-500 dark:text-zinc-400 font-semibold'
           }`}
         >
-          <LayoutGrid className="w-5 h-5" />
+          <span
+            className={`w-11 h-7 rounded-full flex items-center justify-center transition-all duration-250 ${
+              activeMenu === 'more' || isSubMenu
+                ? 'bg-blue-600/15 dark:bg-blue-500/20 shadow-xs ring-1 ring-blue-500/25 fq-nav-pop'
+                : 'group-hover:bg-zinc-200/60 dark:group-hover:bg-zinc-800/60'
+            }`}
+          >
+            <LayoutGrid className="w-[18px] h-[18px]" />
+          </span>
           <span>Menu</span>
         </button>
       </nav>

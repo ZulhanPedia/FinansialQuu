@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
@@ -69,7 +70,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onEditTransaction,
 }) => {
   const [heroChartMode, setHeroChartMode] = useState<'expense' | 'income'>('expense');
+  const [quickOpen, setQuickOpen] = useState(false);
   const [quickInput, setQuickInput] = useState('');
+  const quickInputRef = useRef<HTMLInputElement>(null);
   const [forcedType, setForcedType] = useState<TransactionType | undefined>(undefined);
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
   const [selectedToWalletId, setSelectedToWalletId] = useState<string>('');
@@ -184,7 +187,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setForcedType(undefined);
     setAiParsedOverride(null);
     setAiError(null);
-    setTimeout(() => setQuickFeedback(null), 2600);
+    quickInputRef.current?.blur();
+    setQuickOpen(false);
+    setTimeout(() => setQuickFeedback(null), 2800);
   };
 
   const cycle = useMemo(() => getCycleRange(new Date(), paydayStartDay), [paydayStartDay]);
@@ -315,71 +320,142 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {/* Catat Cepat Perintah Teks (Lokal instan + Opsional Analisa AI Gemini) */}
-      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 flex items-center justify-center shrink-0">
+      {/* Catat Cepat Collapsible Dropdown Card */}
+      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-2xs overflow-hidden transition-shadow duration-300">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !quickOpen;
+            setQuickOpen(next);
+            if (next) {
+              setTimeout(() => quickInputRef.current?.focus(), 180);
+            } else {
+              quickInputRef.current?.blur();
+            }
+          }}
+          aria-expanded={quickOpen}
+          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 active:scale-[0.995] transition-all duration-200"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
+                quickOpen
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 scale-105'
+                  : 'bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+              }`}
+            >
               <Zap className="w-4 h-4" />
             </span>
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
-              Catat Cepat
-            </h2>
-            {isUsingGeminiResult && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
-                <Sparkles className="w-3 h-3" />
-                AI
-              </span>
-            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
+                  Catat Cepat
+                </h2>
+                {isUsingGeminiResult && quickOpen && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
+                    <Sparkles className="w-3 h-3" />
+                    AI
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] truncate mt-0.5">
+                {quickFeedback ? (
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    ✓ {quickFeedback}
+                  </span>
+                ) : (
+                  <span className="text-zinc-500 dark:text-zinc-400">
+                    {quickOpen
+                      ? 'Ketik transaksi bebas lalu tekan Catat'
+                      : 'Ketuk panah untuk buka kolom catat cepat'}
+                  </span>
+                )}
+              </p>
+            </div>
           </div>
-          {quickInput.trim().length > 0 && (
-            <button
-              type="button"
-              onClick={handleAnalyzeWithAi}
-              disabled={isAiParsing}
-              className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              {isAiParsing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              {isAiParsing ? 'Menganalisa...' : 'Analisa AI'}
-            </button>
-          )}
-        </div>
 
-        <form onSubmit={handleQuickSubmit} className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={quickInput}
-            onChange={(e) => {
-              setQuickInput(e.target.value);
-              setAiError(null);
-              if (aiParsedOverride && e.target.value.trim() !== aiParsedOverride.input) {
-                setAiParsedOverride(null);
-              }
-              if (!e.target.value.trim()) setForcedType(undefined);
-            }}
-            placeholder="Ketik: minum kopi 5000 pakai gopay / topup gopay 100rb..."
-            aria-label="Kolom Catat Cepat"
-            className="flex-1 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white dark:focus:bg-zinc-900"
-          />
-          <button
-            type="submit"
-            disabled={!parsedCommand.valid}
-            className="h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:hover:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          <span
+            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
+              quickOpen
+                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
+                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+            }`}
           >
-            <Check className="w-4 h-4" />
-            Catat
-          </button>
-        </form>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                quickOpen ? 'rotate-180' : 'rotate-0'
+              }`}
+            />
+          </span>
+        </button>
 
-        {aiError && (
-          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-            {aiError}
-          </p>
-        )}
+        {/* Smooth Top-Down Expandable Drawer */}
+        <div
+          className={`grid transition-[grid-template-rows,opacity] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            quickOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+          }`}
+        >
+          <div className="overflow-hidden">
+            <div
+              className={`px-4 pb-4 pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-3 transition-transform duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                quickOpen ? 'translate-y-0' : '-translate-y-3'
+              }`}
+            >
+              <form onSubmit={handleQuickSubmit} className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={quickInputRef}
+                    type="text"
+                    value={quickInput}
+                    onChange={(e) => {
+                      setQuickInput(e.target.value);
+                      setAiError(null);
+                      if (aiParsedOverride && e.target.value.trim() !== aiParsedOverride.input) {
+                        setAiParsedOverride(null);
+                      }
+                      if (!e.target.value.trim()) setForcedType(undefined);
+                    }}
+                    placeholder="Contoh: minum kopi 5000 pakai gopay"
+                    aria-label="Kolom Catat Cepat"
+                    className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white dark:focus:bg-zinc-900 transition-colors"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!parsedCommand.valid}
+                    className="h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 disabled:opacity-40 disabled:hover:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-all"
+                  >
+                    <Check className="w-4 h-4" />
+                    Catat
+                  </button>
+                </div>
+
+                {quickInput.trim().length > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Pratinjau otomatis aktif
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAnalyzeWithAi}
+                      disabled={isAiParsing}
+                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-[11px] font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      {isAiParsing ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      {isAiParsing ? 'Menganalisa...' : 'Analisa AI'}
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {aiError && (
+                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                  {aiError}
+                </p>
+              )}
 
         {/* Live Parser Preview */}
         {quickInput.trim().length > 0 && (
@@ -584,12 +660,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
         )}
-
-        {quickFeedback && !quickInput.trim() && (
-          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            ✓ {quickFeedback}
-          </p>
-        )}
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Main Grid: Hero Card + Summary Column */}

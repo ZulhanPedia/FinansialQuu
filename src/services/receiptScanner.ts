@@ -1,6 +1,7 @@
 import { createWorker } from 'tesseract.js';
 import { Category, ReceiptLineItem, SyncConfig } from '../types/finance';
 import { generateId, toHHMM, toISODate } from '../utils/format';
+import { resolveEffectiveEndpoint } from './syncService';
 
 export interface ReceiptScanOutput {
   engine: 'gemini_ai' | 'offline_ocr';
@@ -616,14 +617,15 @@ async function callAppsScriptReceiptOnce(
   syncConfig: SyncConfig,
   models: string[]
 ): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string; retryable: boolean }> {
-  const webAppUrl = syncConfig.webAppUrl.trim();
+  const endpoint = resolveEffectiveEndpoint(syncConfig);
+  const webAppUrl = endpoint.webAppUrl;
   try {
     const res = await fetch(webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'gemini_scan_receipt',
-        pin: syncConfig.secretPin.trim() || '',
+        pin: endpoint.secretPin,
         imageBase64: aiImageBase64,
         mimeType: 'image/jpeg',
         categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
@@ -686,8 +688,8 @@ async function tryAppsScriptGeminiReceipt(
   syncConfig?: SyncConfig,
   onProgress?: (statusText: string) => void
 ): Promise<{ ok: true; result: ReceiptScanOutput } | { ok: false; reason: string }> {
-  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
-  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/') || !syncConfig) {
+  const endpoint = resolveEffectiveEndpoint(syncConfig);
+  if (!endpoint.isConfigured || !syncConfig) {
     return {
       ok: false,
       reason: 'URL Google Apps Script belum diatur di menu Google Sheets.',
@@ -740,8 +742,9 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
   keyMode?: string;
   message: string;
 }> {
-  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
-  if (webAppUrl && webAppUrl.startsWith('https://script.google.com/')) {
+  const endpoint = resolveEffectiveEndpoint(syncConfig);
+  const webAppUrl = endpoint.webAppUrl;
+  if (endpoint.isConfigured && webAppUrl) {
     const runSinglePing = async (): Promise<{
       ok: boolean;
       modelUsed?: string;
@@ -751,7 +754,7 @@ export async function testReceiptGeminiConnection(syncConfig?: SyncConfig): Prom
     }> => {
       try {
         const url = `${webAppUrl}?action=test_gemini&pin=${encodeURIComponent(
-          syncConfig?.secretPin.trim() || ''
+          endpoint.secretPin
         )}`;
         const res = await fetch(url, { method: 'GET' });
         const text = await res.text();
@@ -899,9 +902,7 @@ export async function scanReceiptHybrid(
 
   let aiFallbackReason: string | undefined;
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
-  const hasAppsScriptUrl = Boolean(
-    syncConfig?.webAppUrl?.trim().startsWith('https://script.google.com/')
-  );
+  const hasAppsScriptUrl = resolveEffectiveEndpoint(syncConfig).isConfigured;
 
   if (!isOnline) {
     aiFallbackReason = 'Perangkat sedang offline — menggunakan OCR lokal.';

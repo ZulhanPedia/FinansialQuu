@@ -5,32 +5,150 @@ export const FINANSIALKU_APPS_SCRIPT = `// =====================================
 // 1. Buat Google Spreadsheet baru di Google Drive Anda.
 // 2. Buka menu Ekstensi -> Apps Script.
 // 3. Hapus semua kode bawaan, tempel seluruh kode ini, lalu Simpan (Ctrl+S).
-// 4. Ubah SECRET_PIN di bawah agar sama dengan PIN di aplikasi HP Anda.
+// 4. Pada mode Spreadsheet Pribadi, ubah SECRET_PIN agar sama dengan PIN di HP.
+//    (Untuk Spreadsheet Induk / Master, SERVER_MODE otomatis bernilai 'master').
 // 5. Klik Terapkan (Deploy) -> Deployment Baru (New deployment)
 //    - Jenis: Aplikasi Web (Web app)
 //    - Jalankan sebagai (Execute as): Saya (Me)
 //    - Yang memiliki akses (Who has access): Siapa saja (Anyone)
-// 6. Salin URL Web App yang muncul dan tempel ke menu Google Sheets.
+// 6. Salin URL Web App (/exec) yang muncul dan tempel ke menu Google Sheets.
 // ============================================================================
 
+var SERVER_MODE = 'personal';
 var SECRET_PIN = 'FIN2026';
+var MASTER_FOLDER_NAME = 'FinansialQuu_Users';
 var TIMEZONE = 'Asia/Jakarta';
 var CURRENCY_FMT = '"Rp "#,##0';
 
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('FinansialQuu')
-    .addItem('Siapkan Semua Tab Otomatis', 'ensureAllSheets')
-    .addItem('Tes Koneksi AI (Gemini / ChatGPT / Claude)', 'tesKoneksiGemini')
-    .addToUi();
+  var ui = SpreadsheetApp.getUi().createMenu('FinansialQuu');
+  if (SERVER_MODE === 'master') {
+    ui.addItem('Siapkan Tab Daftar User (Master)', 'ensureMasterSetup');
+  } else {
+    ui.addItem('Siapkan Semua Tab Otomatis', 'ensureAllSheets');
+  }
+  ui.addItem('Tes Koneksi AI (Gemini / ChatGPT / Claude)', 'tesKoneksiGemini').addToUi();
 }
 
-function ensureAllSheets() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function ensureMasterSetup() {
+  ensureMasterUsersSheet(SpreadsheetApp.getActiveSpreadsheet());
+}
+
+function applySheetProtection(sheet, desc, warningOnly) {
+  try {
+    var existing = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET);
+    if (existing && existing.length > 0) return;
+    var protection = sheet.protect().setDescription(desc || 'Terkunci - FinansialQuu');
+    protection.setWarningOnly(Boolean(warningOnly));
+    if (!warningOnly) {
+      try {
+        var me = Session.getEffectiveUser();
+        var myEmail = me ? String(me.getEmail() || '').toLowerCase() : '';
+        if (myEmail) {
+          protection.addEditor(me);
+        }
+        var editors = protection.getEditors();
+        for (var i = 0; i < editors.length; i++) {
+          var edEmail = String(editors[i].getEmail() || '').toLowerCase();
+          if (myEmail && edEmail !== myEmail) {
+            protection.removeEditor(editors[i]);
+          }
+        }
+      } catch (edErr) {}
+      if (protection.canDomainEdit()) {
+        protection.setDomainEdit(false);
+      }
+    }
+  } catch (err) {}
+}
+
+function computeServerKeyHash(clientAuthHash) {
+  var raw = String(clientAuthHash || '').trim();
+  if (!raw) return '';
+  var pepper = '';
+  try {
+    var props = PropertiesService.getScriptProperties();
+    pepper = String(props.getProperty('AUTH_PEPPER') || '').trim();
+    if (!pepper) {
+      pepper = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+      props.setProperty('AUTH_PEPPER', pepper);
+    }
+  } catch (propErr) {
+    return raw;
+  }
+
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    'fq_srv_pepper::' + pepper + '::' + raw,
+    Utilities.Charset.UTF_8
+  );
+  var hex = '';
+  for (var i = 0; i < digest.length; i++) {
+    var b = (digest[i] + 256) % 256;
+    hex += ('0' + b.toString(16)).slice(-2);
+  }
+  return 'srv_' + hex;
+}
+
+function grantOwnerOnlyUserViewer(targetSs, userEmail) {
+  var email = String(userEmail || '').trim().toLowerCase();
+  try {
+    var file = DriveApp.getFileById(targetSs.getId());
+    file.setShareableByEditors(false);
+  } catch (shareErr) {}
+
+  if (!email || email.indexOf('@') === -1) return;
+  try {
+    var viewers = targetSs.getViewers();
+    for (var i = 0; i < viewers.length; i++) {
+      if (String(viewers[i].getEmail() || '').trim().toLowerCase() === email) {
+        return;
+      }
+    }
+    targetSs.addViewer(email);
+  } catch (viewerErr) {}
+}
+
+function ensureMasterUsersSheet(masterSs) {
+  var ss = masterSs || SpreadsheetApp.getActiveSpreadsheet();
+  var headers = [
+    'Username',
+    'Nama_Lengkap',
+    'Email',
+    'Kunci_Hash',
+    'ID_Spreadsheet',
+    'Link_Spreadsheet',
+    'Tanggal_Daftar',
+    'Terakhir_Aktif',
+    'Status'
+  ];
+  var sheet = ss.getSheetByName('Daftar_User');
+  if (!sheet) {
+    sheet = ss.insertSheet('Daftar_User');
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    var headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setBackground('#2563EB');
+    headerRange.setFontColor('#FFFFFF');
+    headerRange.setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.getRange(2, 4, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('@');
+  }
+  applySheetProtection(sheet, 'Daftar User Terlindungi - FinansialQuu', true);
+  var sheet1 = ss.getSheetByName('Sheet1');
+  if (sheet1 && ss.getSheets().length > 1 && sheet1.getLastRow() === 0) {
+    ss.deleteSheet(sheet1);
+  }
+  return sheet;
+}
+
+function ensureAllSheets(targetSs) {
+  var ss = targetSs || SpreadsheetApp.getActiveSpreadsheet();
   var specs = [
     {
       name: 'Transaksi',
-      headers: ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'ID_Kategori', 'Kategori', 'ID_Dompet', 'Dompet', 'ID_Tujuan', 'Dompet_Tujuan', 'Nominal', 'Catatan', 'Diperbarui'],
+      headers: ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'ID_Kategori', 'Kategori', 'ID_Dompet', 'Dompet', 'ID_Tujuan', 'Dompet_Tujuan', 'Nominal', 'Catatan', 'Diperbarui', 'Rincian_Barang'],
       currencyCols: [13]
     },
     {
@@ -81,12 +199,248 @@ function ensureAllSheets() {
     spec.currencyCols.forEach(function(colIdx) {
       sheet.getRange(2, colIdx, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat(CURRENCY_FMT);
     });
+    applySheetProtection(sheet, 'Tab Data Terkunci - FinansialQuu', false);
   });
 
   // Hapus Sheet1 bawaan jika kosong dan tab FinansialQuu sudah ada
   var sheet1 = ss.getSheetByName('Sheet1');
   if (sheet1 && ss.getSheets().length > 1 && sheet1.getLastRow() === 0) {
     ss.deleteSheet(sheet1);
+  }
+}
+
+function getOrCreateMasterFolder() {
+  var folders = DriveApp.getFoldersByName(MASTER_FOLDER_NAME);
+  if (folders.hasNext()) {
+    return folders.next();
+  }
+  return DriveApp.createFolder(MASTER_FOLDER_NAME);
+}
+
+function normalizeUserIdentity(userInfo) {
+  var info = userInfo || {};
+  var rawUsername = String(info.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  var email = String(info.email || '').trim().toLowerCase();
+  var identifier = String(info.identifier || '').trim().toLowerCase();
+  var name = String(info.name || '').trim();
+  var authHash = String(info.authHash || '').trim();
+
+  if (!rawUsername && email && email.indexOf('@') > 0) {
+    rawUsername = email.split('@')[0].replace(/[^a-z0-9._-]/g, '');
+  }
+  if (!rawUsername && identifier && identifier.indexOf('@') === -1) {
+    rawUsername = identifier.replace(/[^a-z0-9._-]/g, '');
+  }
+  if (!email && identifier && identifier.indexOf('@') > 0) {
+    email = identifier;
+  }
+  if (!rawUsername && name) {
+    rawUsername = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  }
+
+  return {
+    username: rawUsername,
+    email: email,
+    identifier: identifier || rawUsername || email,
+    name: name || rawUsername || 'Pengguna FinansialQuu',
+    authHash: authHash
+  };
+}
+
+function getOrCreateUserRoom(masterSs, userInfo, allowCreate, strictRegister) {
+  var idInfo = normalizeUserIdentity(userInfo);
+  if (!idInfo.authHash) {
+    return {
+      ok: false,
+      authError: true,
+      error: 'Kunci login terproteksi belum tersedia. Silakan masuk ulang di aplikasi.'
+    };
+  }
+  if (!idInfo.username && !idInfo.email && !idInfo.identifier) {
+    return {
+      ok: false,
+      authError: true,
+      error: 'Username atau Email akun wajib diisi untuk membuka ruangan Spreadsheet.'
+    };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var usersSheet = ensureMasterUsersSheet(masterSs);
+    var values = usersSheet.getDataRange().getValues();
+    var nowStr = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+    var expectedServerHash = computeServerKeyHash(idInfo.authHash);
+
+    var matchedRowIdx = -1;
+    for (var i = 1; i < values.length; i++) {
+      var rUser = String(values[i][0] || '').trim().toLowerCase();
+      var rEmail = String(values[i][2] || '').trim().toLowerCase();
+      if (!rUser && !rEmail) continue;
+
+      var matchesByUsername = idInfo.username && rUser && rUser === idInfo.username;
+      var matchesByEmail = idInfo.email && rEmail && rEmail === idInfo.email;
+      var matchesByIdentifier =
+        idInfo.identifier &&
+        ((rUser && rUser === idInfo.identifier) || (rEmail && rEmail === idInfo.identifier));
+
+      if (matchesByUsername || matchesByEmail || matchesByIdentifier) {
+        matchedRowIdx = i;
+        break;
+      }
+    }
+
+    if (matchedRowIdx !== -1) {
+      var row = values[matchedRowIdx];
+      var rowNum = matchedRowIdx + 1;
+      var storedHash = String(row[3] || '').trim();
+      var storedName = String(row[1] || '').trim() || idInfo.name;
+      var storedUsername = String(row[0] || '').trim() || idInfo.username;
+      var storedEmail = String(row[2] || '').trim() || idInfo.email;
+      var storedSsId = String(row[4] || '').trim();
+
+      var hashValid = false;
+      var needsHashUpgrade = false;
+      if (!storedHash) {
+        hashValid = true;
+        needsHashUpgrade = true;
+      } else if (storedHash === expectedServerHash) {
+        hashValid = true;
+      } else if (storedHash.indexOf('srv_') !== 0 && storedHash === idInfo.authHash) {
+        hashValid = true;
+        needsHashUpgrade = true;
+      }
+
+      if (!hashValid) {
+        return {
+          ok: false,
+          authError: true,
+          error: strictRegister
+            ? 'Username atau Email sudah terdaftar. Silakan masuk memakai kata sandi akun tersebut.'
+            : 'Kata sandi tidak cocok dengan akun yang tersimpan di Spreadsheet Induk.'
+        };
+      }
+
+      if (strictRegister) {
+        return {
+          ok: false,
+          authError: true,
+          error: 'Username atau Email sudah terdaftar di Spreadsheet Induk. Silakan pilih tab Masuk.'
+        };
+      }
+
+      var targetSs = null;
+      if (storedSsId) {
+        try {
+          targetSs = SpreadsheetApp.openById(storedSsId);
+        } catch (openErr) {
+          targetSs = null;
+        }
+      }
+
+      if (!targetSs) {
+        if (!allowCreate) {
+          return {
+            ok: false,
+            notFound: true,
+            error: 'Ruangan Spreadsheet milik akun ini belum ditemukan.'
+          };
+        }
+        var recreatedTitle = 'FinansialQuu - ' + storedName + ' (@' + storedUsername + ')';
+        targetSs = SpreadsheetApp.create(recreatedTitle);
+        try {
+          var folder = getOrCreateMasterFolder();
+          var file = DriveApp.getFileById(targetSs.getId());
+          folder.addFile(file);
+          DriveApp.getRootFolder().removeFile(file);
+        } catch (moveErr) {}
+        ensureAllSheets(targetSs);
+        usersSheet.getRange(rowNum, 5).setValue(targetSs.getId());
+        usersSheet.getRange(rowNum, 6).setValue(targetSs.getUrl());
+      } else {
+        ensureAllSheets(targetSs);
+      }
+
+      grantOwnerOnlyUserViewer(targetSs, storedEmail || idInfo.email);
+
+      if (needsHashUpgrade) {
+        usersSheet.getRange(rowNum, 4).setNumberFormat('@').setValue(expectedServerHash);
+      }
+      if (idInfo.name && idInfo.name !== 'Pengguna FinansialQuu' && !String(row[1] || '').trim()) {
+        usersSheet.getRange(rowNum, 2).setValue(idInfo.name);
+        storedName = idInfo.name;
+      }
+      if (idInfo.email && !String(row[2] || '').trim()) {
+        usersSheet.getRange(rowNum, 3).setValue(idInfo.email);
+        storedEmail = idInfo.email;
+      }
+      usersSheet.getRange(rowNum, 8).setValue(nowStr);
+
+      return {
+        ok: true,
+        created: false,
+        targetSs: targetSs,
+        spreadsheetId: targetSs.getId(),
+        spreadsheetUrl: targetSs.getUrl(),
+        spreadsheetName: targetSs.getName(),
+        user: {
+          username: storedUsername,
+          name: storedName,
+          email: storedEmail
+        }
+      };
+    }
+
+    if (!allowCreate) {
+      return {
+        ok: false,
+        notFound: true,
+        error: 'Akun belum terdaftar di Spreadsheet Induk. Silakan Daftar Baru terlebih dahulu.'
+      };
+    }
+
+    var finalUsername = idInfo.username || ('user_' + new Date().getTime());
+    var roomName = 'FinansialQuu - ' + idInfo.name + ' (@' + finalUsername + ')';
+    var newSs = SpreadsheetApp.create(roomName);
+    try {
+      var targetFolder = getOrCreateMasterFolder();
+      var newFile = DriveApp.getFileById(newSs.getId());
+      targetFolder.addFile(newFile);
+      DriveApp.getRootFolder().removeFile(newFile);
+    } catch (driveErr) {}
+
+    ensureAllSheets(newSs);
+    grantOwnerOnlyUserViewer(newSs, idInfo.email);
+
+    var nextRow = usersSheet.getLastRow() + 1;
+    usersSheet.getRange(nextRow, 1, 1, 9).setValues([[
+      finalUsername,
+      idInfo.name,
+      idInfo.email,
+      expectedServerHash,
+      newSs.getId(),
+      newSs.getUrl(),
+      nowStr,
+      nowStr,
+      'Aktif'
+    ]]);
+    usersSheet.getRange(nextRow, 4).setNumberFormat('@');
+
+    return {
+      ok: true,
+      created: true,
+      targetSs: newSs,
+      spreadsheetId: newSs.getId(),
+      spreadsheetUrl: newSs.getUrl(),
+      spreadsheetName: newSs.getName(),
+      user: {
+        username: finalUsername,
+        name: idInfo.name,
+        email: idInfo.email
+      }
+    };
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -101,6 +455,17 @@ function verifyPin(pin) {
   return String(pin || '') === String(SECRET_PIN);
 }
 
+function buildProviderLabels() {
+  var providers = resolveAiProviders();
+  var labels = providers.map(function(p) {
+    return p.type === 'openai' ? 'ChatGPT' : p.type === 'claude' ? 'Claude' : 'Gemini AI';
+  });
+  return {
+    hasGeminiKey: providers.length > 0,
+    aiProviders: labels
+  };
+}
+
 function doGet(e) {
   try {
     var params = (e && e.parameter) ? e.parameter : {};
@@ -108,27 +473,38 @@ function doGet(e) {
       return jsonOut({ ok: false, error: 'PIN Keamanan Script tidak cocok.' });
     }
 
-    ensureAllSheets();
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = params.action || 'ping';
 
+    if (SERVER_MODE === 'master') {
+      ensureMasterUsersSheet(ss);
+    } else {
+      ensureAllSheets(ss);
+    }
+
     if (action === 'ping') {
-      var providers = resolveAiProviders();
-      var providerLabels = providers.map(function(p) {
-        return p.type === 'openai' ? 'ChatGPT' : p.type === 'claude' ? 'Claude' : 'Gemini AI';
-      });
+      var aiMeta = buildProviderLabels();
       return jsonOut({
         ok: true,
-        service: 'FinansialQuu Spreadsheet Bridge',
+        mode: SERVER_MODE,
+        service: SERVER_MODE === 'master'
+          ? 'FinansialQuu Master Spreadsheet Bridge'
+          : 'FinansialQuu Spreadsheet Bridge',
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        hasGeminiKey: providers.length > 0,
-        aiProviders: providerLabels,
+        hasGeminiKey: aiMeta.hasGeminiKey,
+        aiProviders: aiMeta.aiProviders,
         timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
       });
     }
 
     if (action === 'pull_all') {
+      if (SERVER_MODE === 'master') {
+        return jsonOut({
+          ok: false,
+          error: 'Mode Spreadsheet Induk wajib mengambil data lewat POST agar identitas akun tetap terlindungi.'
+        });
+      }
       return jsonOut({
         ok: true,
         spreadsheetUrl: ss.getUrl(),
@@ -156,16 +532,130 @@ function doPost(e) {
       return jsonOut({ ok: false, error: 'PIN Keamanan Script tidak cocok.' });
     }
 
-    ensureAllSheets();
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = body.action || 'sync_snapshot';
 
-    if (action === 'sync_snapshot') {
-      writeSnapshot(ss, body.data || {});
+    if (SERVER_MODE === 'master') {
+      ensureMasterUsersSheet(ss);
+    } else {
+      ensureAllSheets(ss);
+    }
+
+    if (action === 'ping') {
+      var aiInfo = buildProviderLabels();
+      if (SERVER_MODE === 'master' && body.user && body.user.authHash) {
+        var checkedRoom = getOrCreateUserRoom(ss, body.user, false, false);
+        if (checkedRoom.ok) {
+          return jsonOut({
+            ok: true,
+            mode: 'master',
+            spreadsheetName: checkedRoom.spreadsheetName,
+            spreadsheetUrl: checkedRoom.spreadsheetUrl,
+            user: checkedRoom.user,
+            hasGeminiKey: aiInfo.hasGeminiKey,
+            aiProviders: aiInfo.aiProviders,
+            timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
+          });
+        }
+        if (checkedRoom.authError) {
+          return jsonOut(checkedRoom);
+        }
+      }
       return jsonOut({
         ok: true,
-        message: 'Seluruh data berhasil disinkronkan ke Google Spreadsheet.',
+        mode: SERVER_MODE,
+        spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
+        hasGeminiKey: aiInfo.hasGeminiKey,
+        aiProviders: aiInfo.aiProviders,
+        timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
+      });
+    }
+
+    if (action === 'register_user') {
+      if (SERVER_MODE !== 'master') {
+        return jsonOut({
+          ok: true,
+          mode: 'personal',
+          spreadsheetName: ss.getName(),
+          spreadsheetUrl: ss.getUrl()
+        });
+      }
+      var regRoom = getOrCreateUserRoom(ss, body.user, true, true);
+      if (!regRoom.ok) {
+        return jsonOut(regRoom);
+      }
+      return jsonOut({
+        ok: true,
+        mode: 'master',
+        created: regRoom.created,
+        spreadsheetName: regRoom.spreadsheetName,
+        spreadsheetUrl: regRoom.spreadsheetUrl,
+        user: regRoom.user,
+        message: 'Akun & ruangan 7 tab berhasil disiapkan di Google Drive.'
+      });
+    }
+
+    if (action === 'login_user') {
+      if (SERVER_MODE !== 'master') {
+        return jsonOut({
+          ok: false,
+          error: 'Verifikasi akun jarak jauh hanya tersedia pada Spreadsheet Induk.'
+        });
+      }
+      var loginRoom = getOrCreateUserRoom(ss, body.user, false, false);
+      if (!loginRoom.ok) {
+        return jsonOut(loginRoom);
+      }
+      return jsonOut({
+        ok: true,
+        mode: 'master',
+        spreadsheetName: loginRoom.spreadsheetName,
+        spreadsheetUrl: loginRoom.spreadsheetUrl,
+        user: loginRoom.user
+      });
+    }
+
+    if (action === 'sync_snapshot') {
+      var targetWriteSs = ss;
+      var writeUserMeta = null;
+      if (SERVER_MODE === 'master') {
+        var writeRoom = getOrCreateUserRoom(ss, body.user, true, false);
+        if (!writeRoom.ok) {
+          return jsonOut(writeRoom);
+        }
+        targetWriteSs = writeRoom.targetSs;
+        writeUserMeta = writeRoom.user;
+      }
+      writeSnapshot(targetWriteSs, body.data || {});
+      return jsonOut({
+        ok: true,
+        mode: SERVER_MODE,
+        message: SERVER_MODE === 'master'
+          ? 'Seluruh data tersimpan ke ruangan pribadi Anda di Google Spreadsheet.'
+          : 'Seluruh data berhasil disinkronkan ke Google Spreadsheet.',
+        spreadsheetName: targetWriteSs.getName(),
+        spreadsheetUrl: targetWriteSs.getUrl(),
+        user: writeUserMeta,
+        timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
+      });
+    }
+
+    if (action === 'pull_all') {
+      var targetReadSs = ss;
+      if (SERVER_MODE === 'master') {
+        var readRoom = getOrCreateUserRoom(ss, body.user, false, false);
+        if (!readRoom.ok) {
+          return jsonOut(readRoom);
+        }
+        targetReadSs = readRoom.targetSs;
+      }
+      return jsonOut({
+        ok: true,
+        mode: SERVER_MODE,
+        spreadsheetName: targetReadSs.getName(),
+        spreadsheetUrl: targetReadSs.getUrl(),
+        data: readSnapshot(targetReadSs),
         timestamp: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm:ss')
       });
     }
@@ -818,3 +1308,10 @@ function readSnapshot(ss) {
   };
 }
 `;
+
+export function getMasterAppsScriptCode(): string {
+  return FINANSIALKU_APPS_SCRIPT.replace(
+    '// FinansialQuu - Google Apps Script Bridge (Spreadsheet Pribadi)',
+    '// FinansialQuu - Google Apps Script Bridge (SPREADSHEET INDUK / MASTER)'
+  ).replace("var SERVER_MODE = 'personal';", "var SERVER_MODE = 'master';");
+}

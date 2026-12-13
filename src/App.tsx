@@ -19,7 +19,11 @@ import {
   Wallet as WalletIcon,
 } from 'lucide-react';
 import { FinderTrafficLights } from './components/AppLogo';
-import { AuthGateScreen } from './components/AuthGateScreen';
+import {
+  AuthGateScreen,
+  AuthResultPayload,
+  lookupLocalAccountCredentials,
+} from './components/AuthGateScreen';
 import { BudgetingView } from './components/BudgetingView';
 import { CategoriesView } from './components/CategoriesView';
 import { DashboardView } from './components/DashboardView';
@@ -40,6 +44,7 @@ import {
   APP_VERSION,
   CLEAN_INITIAL_STATE,
   DEFAULT_CATEGORIES,
+  DEFAULT_MASTER_SHEETS_URL,
   DEFAULT_WALLETS,
   DEMO_FINANCE_STATE,
 } from './data/defaultData';
@@ -49,8 +54,13 @@ import {
   formatCleanReleaseNotes,
   isNewerVersion,
 } from './services/githubUpdater';
+import { exportFinanceToExcel } from './services/excelExporter';
 import { ParsedQuickCommand } from './services/quickCommandParser';
-import { pullFinanceSnapshot, pushFinanceSnapshot } from './services/syncService';
+import {
+  pullFinanceSnapshot,
+  pushFinanceSnapshot,
+  resolveEffectiveEndpoint,
+} from './services/syncService';
 import {
   AppPreferences,
   Category,
@@ -60,6 +70,7 @@ import {
   ReceiptLineItem,
   RecurringItem,
   SavingsGoal,
+  SheetsSyncMode,
   SyncConfig,
   Transaction,
   TransactionType,
@@ -213,16 +224,40 @@ export function App() {
               }
             : null;
 
-          const mergedSyncConfig = {
+          const rawSync = (parsed.syncConfig || {}) as Partial<SyncConfig>;
+          const inferredMode: SheetsSyncMode =
+            rawSync.mode === 'custom' || rawSync.mode === 'default_master'
+              ? rawSync.mode
+              : rawSync.webAppUrl?.trim()
+                ? 'custom'
+                : 'default_master';
+
+          const mergedSyncConfig: SyncConfig = {
             ...CLEAN_INITIAL_STATE.syncConfig,
-            ...(parsed.syncConfig || {}),
+            ...rawSync,
+            mode: inferredMode,
+            masterWebAppUrl: DEFAULT_MASTER_SHEETS_URL || rawSync.masterWebAppUrl || '',
           };
           if (
-            mergedSyncConfig.webAppUrl.trim() &&
+            resolveEffectiveEndpoint(mergedSyncConfig).isConfigured &&
             !localStorage.getItem('fq_autosync_default_v4')
           ) {
             mergedSyncConfig.autoSyncOnSave = true;
             localStorage.setItem('fq_autosync_default_v4', '1');
+          }
+
+          const mergedPrefs: AppPreferences = {
+            ...CLEAN_INITIAL_STATE.preferences,
+            ...(parsed.preferences || {}),
+          };
+          if (!mergedPrefs.authHash || !mergedPrefs.username) {
+            const recovered = lookupLocalAccountCredentials(
+              mergedPrefs.username || mergedPrefs.userEmail || mergedPrefs.userName
+            );
+            if (recovered) {
+              mergedPrefs.username = mergedPrefs.username || recovered.username;
+              mergedPrefs.authHash = mergedPrefs.authHash || recovered.authHash;
+            }
           }
 
           return {
@@ -240,7 +275,7 @@ export function App() {
               currentVersion: APP_VERSION,
               lastInstalledVersion: APP_VERSION,
             },
-            preferences: { ...CLEAN_INITIAL_STATE.preferences, ...(parsed.preferences || {}) },
+            preferences: mergedPrefs,
           };
         }
       }
@@ -584,10 +619,10 @@ export function App() {
   const handlePushSync = useCallback(
     async (overrideState?: FinanceState) => {
       const targetState = overrideState || stateRef.current;
-      if (!targetState.syncConfig.webAppUrl.trim()) {
+      if (!resolveEffectiveEndpoint(targetState.syncConfig).isConfigured) {
         if (!overrideState) {
           navigateTo('sync_center');
-          showToast('Atur URL Google Apps Script terlebih dahulu.');
+          showToast('Atur koneksi Google Sheets terlebih dahulu.');
         }
         return;
       }
@@ -601,7 +636,9 @@ export function App() {
       setIsSyncing(true);
       const res = await pushFinanceSnapshot(targetState.syncConfig, targetState);
       isSyncingRef.current = false;
-      setIsSyncing(false);
+      if (!pendingResyncRef.current) {
+        setIsSyncing(false);
+      }
 
       const nowIso = new Date().toISOString();
       if (res.ok) {
@@ -615,8 +652,10 @@ export function App() {
           syncQueue: willResync ? prev.syncQueue : [],
           syncConfig: {
             ...prev.syncConfig,
+            connectionVerified: true,
             lastSyncAt: nowIso,
             spreadsheetUrl: res.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
+            spreadsheetName: res.spreadsheetName || prev.syncConfig.spreadsheetName,
           },
           syncLogs: [
             {
@@ -662,7 +701,7 @@ export function App() {
     const current = stateRef.current;
     if (
       !current.syncConfig.autoSyncOnSave ||
-      !current.syncConfig.webAppUrl.trim() ||
+      !resolveEffectiveEndpoint(current.syncConfig).isConfigured ||
       (typeof navigator !== 'undefined' && !navigator.onLine)
     ) {
       return;
@@ -676,7 +715,7 @@ export function App() {
       const current = stateRef.current;
       if (
         current.syncConfig.autoSyncOnSave &&
-        current.syncConfig.webAppUrl.trim() &&
+        resolveEffectiveEndpoint(current.syncConfig).isConfigured &&
         current.syncQueue.length > 0 &&
         (typeof navigator === 'undefined' || navigator.onLine)
       ) {
@@ -709,61 +748,79 @@ export function App() {
     };
   }, [handlePushSync]);
 
-  const handlePullSync = useCallback(async () => {
-    if (!state.syncConfig.webAppUrl.trim()) {
-      navigateTo('sync_center');
-      return;
-    }
-    setIsSyncing(true);
-    const res = await pullFinanceSnapshot(state.syncConfig);
-    setIsSyncing(false);
+  const handlePullSync = useCallback(
+    async (overrideConfig?: SyncConfig, overridePrefs?: AppPreferences) => {
+      const current = stateRef.current;
+      const targetConfig = overrideConfig || current.syncConfig;
+      const targetPrefs = overridePrefs || current.preferences;
 
-    const nowIso = new Date().toISOString();
-    if (res.ok && res.data) {
-      setState((prev) => ({
-        ...prev,
-        wallets: res.data?.wallets?.length ? res.data.wallets : prev.wallets,
-        categories: res.data?.categories?.length ? res.data.categories : prev.categories,
-        transactions: res.data?.transactions || prev.transactions,
-        goals: res.data?.goals || prev.goals,
-        budgets: res.data?.budgets || prev.budgets,
-        recurring: res.data?.recurring || prev.recurring,
-        debts: res.data?.debts || prev.debts,
-        syncQueue: [],
-        syncConfig: {
-          ...prev.syncConfig,
-          lastSyncAt: nowIso,
-          spreadsheetUrl: res.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
-        },
-        syncLogs: [
-          {
-            id: generateId('sl'),
-            timestamp: nowIso,
-            direction: 'pull' as const,
-            status: 'success' as const,
-            message: 'Data terbaru berhasil ditarik dari Google Spreadsheet.',
+      if (!resolveEffectiveEndpoint(targetConfig).isConfigured) {
+        navigateTo('sync_center');
+        return;
+      }
+      setIsSyncing(true);
+      const res = await pullFinanceSnapshot(targetConfig, targetPrefs);
+      setIsSyncing(false);
+
+      const nowIso = new Date().toISOString();
+      if (res.ok && res.data) {
+        setState((prev) => ({
+          ...prev,
+          wallets: res.data?.wallets?.length ? res.data.wallets : prev.wallets,
+          categories: res.data?.categories?.length ? res.data.categories : prev.categories,
+          transactions: res.data?.transactions || prev.transactions,
+          goals: res.data?.goals || prev.goals,
+          budgets: res.data?.budgets || prev.budgets,
+          recurring: res.data?.recurring || prev.recurring,
+          debts: res.data?.debts || prev.debts,
+          syncQueue: [],
+          syncConfig: {
+            ...prev.syncConfig,
+            connectionVerified: true,
+            lastSyncAt: nowIso,
+            spreadsheetUrl: res.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
+            spreadsheetName: res.spreadsheetName || prev.syncConfig.spreadsheetName,
           },
-          ...prev.syncLogs,
-        ].slice(0, 30),
-      }));
-      showToast('Data berhasil ditarik dari Google Spreadsheet.');
-    } else {
-      setState((prev) => ({
-        ...prev,
-        syncLogs: [
-          {
-            id: generateId('sl'),
-            timestamp: nowIso,
-            direction: 'pull' as const,
-            status: 'error' as const,
-            message: res.error || 'Gagal menarik data dari Spreadsheet.',
-          },
-          ...prev.syncLogs,
-        ].slice(0, 30),
-      }));
-      showToast(res.error || 'Gagal menarik data dari Spreadsheet.');
+          syncLogs: [
+            {
+              id: generateId('sl'),
+              timestamp: nowIso,
+              direction: 'pull' as const,
+              status: 'success' as const,
+              message: 'Data terbaru berhasil ditarik dari Google Spreadsheet.',
+            },
+            ...prev.syncLogs,
+          ].slice(0, 30),
+        }));
+        showToast('Data berhasil ditarik dari Google Spreadsheet.');
+      } else {
+        setState((prev) => ({
+          ...prev,
+          syncLogs: [
+            {
+              id: generateId('sl'),
+              timestamp: nowIso,
+              direction: 'pull' as const,
+              status: 'error' as const,
+              message: res.error || 'Gagal menarik data dari Spreadsheet.',
+            },
+            ...prev.syncLogs,
+          ].slice(0, 30),
+        }));
+        showToast(res.error || 'Gagal menarik data dari Spreadsheet.');
+      }
+    },
+    [navigateTo, showToast]
+  );
+
+  const handleExportExcel = useCallback(async () => {
+    try {
+      const res = await exportFinanceToExcel(stateRef.current);
+      showToast(res.message);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal membuat file Excel (.xlsx).');
     }
-  }, [state.syncConfig, showToast]);
+  }, [showToast]);
 
   const handleSaveTransaction = (data: {
     id?: string;
@@ -1364,7 +1421,23 @@ export function App() {
         )}
         <div className="flex-1 flex flex-col">
           <AuthGateScreen
-            onAuthenticated={(userName, userEmail) => {
+            masterWebAppUrl={state.syncConfig.masterWebAppUrl}
+            onAuthenticated={(payload: AuthResultPayload) => {
+              const nextPrefs: AppPreferences = {
+                ...state.preferences,
+                userName: payload.userName,
+                userEmail: payload.userEmail,
+                username: payload.username,
+                authHash: payload.authHash,
+                isLoggedIn: true,
+              };
+              const nextSyncConfig: SyncConfig = {
+                ...state.syncConfig,
+                spreadsheetUrl: payload.spreadsheetUrl || state.syncConfig.spreadsheetUrl,
+                spreadsheetName: payload.spreadsheetName || state.syncConfig.spreadsheetName,
+                connectionVerified:
+                  payload.spreadsheetUrl ? true : state.syncConfig.connectionVerified,
+              };
               setState((prev) => {
                 const merged = mergeDefaultWalletsAndCategories(prev.wallets, prev.categories);
                 try {
@@ -1376,23 +1449,37 @@ export function App() {
                   ...prev,
                   wallets: merged.wallets,
                   categories: merged.categories,
+                  syncConfig: {
+                    ...prev.syncConfig,
+                    spreadsheetUrl: payload.spreadsheetUrl || prev.syncConfig.spreadsheetUrl,
+                    spreadsheetName: payload.spreadsheetName || prev.syncConfig.spreadsheetName,
+                    connectionVerified:
+                      payload.spreadsheetUrl ? true : prev.syncConfig.connectionVerified,
+                  },
                   preferences: {
                     ...prev.preferences,
-                    userName,
-                    userEmail,
+                    userName: payload.userName,
+                    userEmail: payload.userEmail,
+                    username: payload.username,
+                    authHash: payload.authHash,
                     isLoggedIn: true,
                   },
                 };
               });
               setIsUnlocked(true);
+              if (payload.fromCloudLogin && resolveEffectiveEndpoint(nextSyncConfig).isConfigured) {
+                showToast(`Selamat datang kembali, ${payload.userName}! Mengambil data dari Spreadsheet...`);
+                void handlePullSync(nextSyncConfig, nextPrefs);
+                return;
+              }
               const needsWalletSetup =
                 state.wallets.length <= 1 &&
                 state.wallets.every((w) => w.initialBalance === 0) &&
                 state.transactions.length === 0;
               showToast(
                 needsWalletSetup
-                  ? `Selamat datang, ${userName}! Silakan atur Dompet & Rekening Anda terlebih dahulu.`
-                  : `Selamat datang, ${userName}!`
+                  ? `Selamat datang, ${payload.userName}! Silakan atur Dompet & Rekening Anda terlebih dahulu.`
+                  : `Selamat datang, ${payload.userName}!`
               );
             }}
           />
@@ -1472,7 +1559,7 @@ export function App() {
         {/* Desktop Frosted Finder Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-zinc-100/80 dark:bg-zinc-900/80 backdrop-blur-md border-r border-zinc-200/80 dark:border-zinc-800 sticky top-0 h-dvh select-none">
         <div className="px-3.5 pt-3 pb-1 flex items-center justify-between">
-          <FinderTrafficLights />
+          <FinderTrafficLights syncing={isSyncing} />
         </div>
         <div className="p-3 pt-2">
           <button
@@ -1508,15 +1595,6 @@ export function App() {
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{label}</span>
                     </span>
-                    {id === 'sync_center' && state.syncQueue.length > 0 && (
-                      <span
-                        className={`text-[11px] font-bold tabular-nums ${
-                          active ? 'text-blue-100' : 'text-amber-600 dark:text-amber-400'
-                        }`}
-                      >
-                        {state.syncQueue.length}
-                      </span>
-                    )}
                   </button>
                 );
               })}
@@ -1566,7 +1644,7 @@ export function App() {
         {/* Compact Mobile Top Bar (Traffic lights on top-left + clicked menu title only, User chip on top-right) */}
         <header className="lg:hidden sticky top-0 z-30 bg-zinc-100/90 dark:bg-zinc-900/90 backdrop-blur-md border-b border-zinc-200/80 dark:border-zinc-800 px-3 h-10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <FinderTrafficLights compact />
+            <FinderTrafficLights compact syncing={isSyncing} />
             {isSubMenu && (
               <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 leading-tight truncate">
                 {MENU_TITLES[activeMenu]}
@@ -1574,16 +1652,8 @@ export function App() {
             )}
           </div>
 
-          {/* Right Zone: Sync + Pin Lock + User Name Box */}
+          {/* Right Zone: Pin Lock + User Name Box */}
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => handlePushSync()}
-              aria-label="Kirim data ke Google Sheets"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            </button>
             {state.preferences.pinEnabled && (
               <button
                 type="button"
@@ -1605,18 +1675,6 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => handlePushSync()}
-              disabled={isSyncing}
-              className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3 h-3 text-blue-600 dark:text-blue-400 ${isSyncing ? 'animate-spin' : ''}`} />
-              {state.syncQueue.length > 0
-                ? `Kirim (${state.syncQueue.length})`
-                : 'Simpan Sheets'}
-            </button>
-
             {state.preferences.pinEnabled && (
               <button
                 type="button"
@@ -1751,8 +1809,6 @@ export function App() {
               goals={state.goals}
               budgets={state.budgets}
               paydayStartDay={state.preferences.paydayStartDay}
-              pendingCount={state.syncQueue.length}
-              isSyncing={isSyncing}
               hideBalances={state.preferences.hideBalances}
               syncConfig={state.syncConfig}
               showNewUserWalletNotice={
@@ -1782,7 +1838,6 @@ export function App() {
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onQuickCommandSave={handleQuickCommandSave}
               onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
-              onQuickSync={() => handlePushSync()}
             />
           )}
 
@@ -1833,12 +1888,12 @@ export function App() {
               categories={state.categories}
               wallets={state.wallets}
               hideBalances={state.preferences.hideBalances}
+              onExportExcel={() => void handleExportExcel()}
             />
           )}
 
           {activeMenu === 'more' && (
             <MoreMenuView
-              pendingSyncCount={state.syncQueue.length}
               currentVersion={state.updateConfig.currentVersion}
               onNavigate={navigateTo}
             />
@@ -2016,13 +2071,16 @@ export function App() {
           {(activeMenu === 'sync_center' || activeMenu === 'spreadsheet_setup') && (
             <SyncCenterView
               syncConfig={state.syncConfig}
+              preferences={state.preferences}
               syncQueue={state.syncQueue}
               isSyncing={isSyncing}
               onPushNow={() => handlePushSync()}
-              onPullNow={handlePullSync}
+              onPullNow={() => void handlePullSync()}
+              onExportExcel={() => void handleExportExcel()}
+              onNotify={showToast}
               onSaveConfig={(next: SyncConfig) => {
                 setState((prev) => ({ ...prev, syncConfig: next }));
-                if (next.autoSyncOnSave && next.webAppUrl.trim()) {
+                if (next.autoSyncOnSave && resolveEffectiveEndpoint(next).isConfigured) {
                   setAutoSyncTick((n) => n + 1);
                 }
               }}
@@ -2039,10 +2097,13 @@ export function App() {
               onResetEmpty={() =>
                 setState((prev) => ({
                   ...CLEAN_INITIAL_STATE,
+                  syncConfig: prev.syncConfig,
                   preferences: {
                     ...CLEAN_INITIAL_STATE.preferences,
                     userName: prev.preferences.userName,
                     userEmail: prev.preferences.userEmail,
+                    username: prev.preferences.username,
+                    authHash: prev.preferences.authHash,
                     isLoggedIn: prev.preferences.isLoggedIn,
                     theme: prev.preferences.theme,
                   },
@@ -2161,6 +2222,8 @@ export function App() {
               ...prev.preferences,
               userName: 'Belum Login',
               userEmail: '',
+              username: '',
+              authHash: '',
               isLoggedIn: false,
             },
           }));

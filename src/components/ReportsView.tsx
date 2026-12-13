@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Banknote, Landmark, Receipt, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
+import { Banknote, FileSpreadsheet, Landmark, Receipt, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
 import { Category, Transaction, Wallet } from '../types/finance';
 import { computeWalletBalance, formatIDR, formatShortDate } from '../utils/format';
 import {
@@ -15,6 +15,7 @@ interface ReportsViewProps {
   categories: Category[];
   wallets: Wallet[];
   hideBalances: boolean;
+  onExportExcel?: () => void;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -34,6 +35,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   categories,
   wallets,
   hideBalances,
+  onExportExcel,
 }) => {
   const recentKeys = useMemo(() => buildRecentSixMonthKeys(), []);
   const [breakdownType, setBreakdownType] = useState<'expense' | 'income'>('expense');
@@ -226,17 +228,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </p>
         </div>
 
-        <select
-          value={selectedMonth}
-          onChange={(e) => setSelectedMonth(e.target.value)}
-          className="h-10 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums"
-        >
-          {monthOptions.map((m) => (
-            <option key={m} value={m}>
-              Bulan {m}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {onExportExcel && (
+            <button
+              type="button"
+              onClick={onExportExcel}
+              className="h-10 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[#1B8A4B] dark:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Unduh Excel (.xlsx)
+            </button>
+          )}
+
+          <select
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="h-10 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums"
+          >
+            {monthOptions.map((m) => (
+              <option key={m} value={m}>
+                Bulan {m}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Top KPI Cards with Sparkline */}

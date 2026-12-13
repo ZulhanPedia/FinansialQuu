@@ -156,7 +156,11 @@ export interface SyncLogEntry {
   message: string;
 }
 
+export type SheetsSyncMode = 'default_master' | 'custom';
+
 export interface SyncConfig {
+  mode?: SheetsSyncMode;
+  masterWebAppUrl?: string;
   webAppUrl: string;
   secretPin: string;
   spreadsheetUrl: string;
@@ -197,6 +201,8 @@ export interface UpdateConfig {
 export interface AppPreferences {
   userName: string;
   userEmail: string;
+  username?: string;
+  authHash?: string;
   isLoggedIn: boolean;
   paydayStartDay: number;
   theme: 'light' | 'dark' | 'system';

@@ -295,9 +295,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                                   ? '••••••'
                                   : `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}${formatIDR(tx.amount)}`}
                               </p>
-                              <p className="text-[11px] text-zinc-400">
-                                {tx.syncStatus === 'synced' ? 'Tersinkron' : 'Antre sync'}
-                              </p>
                             </div>
                             <button
                               type="button"

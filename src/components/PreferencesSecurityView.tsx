@@ -9,6 +9,7 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
+import { exportFinanceToExcel } from '../services/excelExporter';
 import { AppPreferences, FinanceState } from '../types/finance';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -95,6 +96,15 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     setNotice('File CSV transaksi berhasil diekspor.');
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      const res = await exportFinanceToExcel(state);
+      setNotice(res.message);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal membuat file Excel (.xlsx).');
+    }
   };
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -304,11 +314,20 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
 
           <button
             type="button"
+            onClick={() => void handleExportExcel()}
+            className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-[#1B8A4B] dark:text-emerald-400 flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Unduh Excel (.xlsx) 7 Tab
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportCsv}
             className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-            Unduh Excel (CSV)
+            <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-500" />
+            Unduh CSV Transaksi
           </button>
         </div>
 

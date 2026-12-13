@@ -1,5 +1,6 @@
 import { Category, CategoryIconName, SyncConfig, TransactionType, Wallet } from '../types/finance';
 import { inferWalletMeta, ParsedQuickCommand, parseQuickCommand } from './quickCommandParser';
+import { resolveEffectiveEndpoint } from './syncService';
 
 export interface GeminiQuickParseResponse {
   ok: boolean;
@@ -158,11 +159,11 @@ function normalizeGeminiPayload(
 
 async function callAppsScriptQuickParseOnce(
   webAppUrl: string,
+  secretPin: string,
   trimmed: string,
   wallets: Wallet[],
   categories: Category[],
   forcedType: TransactionType | undefined,
-  syncConfig: SyncConfig,
   localFallback: ParsedQuickCommand,
   models: string[]
 ): Promise<{ result: GeminiQuickParseResponse | null; retryable: boolean }> {
@@ -172,7 +173,7 @@ async function callAppsScriptQuickParseOnce(
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'gemini_parse',
-        pin: syncConfig.secretPin.trim() || '',
+        pin: secretPin,
         text: trimmed,
         forcedType: forcedType || undefined,
         wallets: wallets.map((w) => ({ id: w.id, name: w.name, type: w.type })),
@@ -231,18 +232,18 @@ async function tryAppsScriptGeminiBridge(
   syncConfig: SyncConfig | undefined,
   localFallback: ParsedQuickCommand
 ): Promise<GeminiQuickParseResponse | null> {
-  const webAppUrl = syncConfig?.webAppUrl?.trim() || '';
-  if (!webAppUrl || !webAppUrl.startsWith('https://script.google.com/') || !syncConfig) {
+  const endpoint = resolveEffectiveEndpoint(syncConfig);
+  if (!endpoint.isConfigured) {
     return null;
   }
 
   const first = await callAppsScriptQuickParseOnce(
-    webAppUrl,
+    endpoint.webAppUrl,
+    endpoint.secretPin,
     trimmed,
     wallets,
     categories,
     forcedType,
-    syncConfig,
     localFallback,
     ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']
   );
@@ -252,12 +253,12 @@ async function tryAppsScriptGeminiBridge(
 
   await new Promise((resolve) => setTimeout(resolve, 1200));
   const second = await callAppsScriptQuickParseOnce(
-    webAppUrl,
+    endpoint.webAppUrl,
+    endpoint.secretPin,
     trimmed,
     wallets,
     categories,
     forcedType,
-    syncConfig,
     localFallback,
     ['gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash-lite']
   );

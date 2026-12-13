@@ -175,10 +175,14 @@ if (fs.existsSync(path.dirname(filePathsXml))) {
 fs.mkdirSync(mainJavaDir, { recursive: true });
 const pluginJava = \`package com.zulhanpedia.finansialquu;
 
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -188,6 +192,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
@@ -296,6 +301,80 @@ public class ApkInstallerPlugin extends Plugin {
                 call.reject("Gagal mengunduh/memasang APK: " + ex.getMessage());
             } finally {
                 if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void saveBase64File(PluginCall call) {
+        String base64 = call.getString("base64");
+        String fileName = call.getString("fileName", "FinansialQuu-Laporan.xlsx");
+        String mimeType = call.getString("mimeType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        boolean openAfterSave = Boolean.TRUE.equals(call.getBoolean("openAfterSave", true));
+
+        if (base64 == null || base64.isEmpty()) {
+            call.reject("Isi file kosong.");
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                Uri savedUri = null;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    try {
+                        savedUri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    } catch (Exception mimeErr) {
+                        ContentValues fallbackValues = new ContentValues();
+                        fallbackValues.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                        fallbackValues.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                        fallbackValues.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        savedUri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, fallbackValues);
+                    }
+                    if (savedUri != null) {
+                        try (OutputStream os = getContext().getContentResolver().openOutputStream(savedUri)) {
+                            if (os != null) {
+                                os.write(bytes);
+                            }
+                        }
+                    }
+                }
+
+                if (savedUri == null) {
+                    File cacheFile = new File(getContext().getCacheDir(), fileName);
+                    try (FileOutputStream fos = new FileOutputStream(cacheFile)) {
+                        fos.write(bytes);
+                    }
+                    savedUri = FileProvider.getUriForFile(
+                        getContext(),
+                        getContext().getPackageName() + ".fileprovider",
+                        cacheFile
+                    );
+                }
+
+                if (openAfterSave && savedUri != null) {
+                    try {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                        viewIntent.setDataAndType(savedUri, mimeType);
+                        viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(viewIntent);
+                    } catch (Exception ignored) {
+                        // Jika tidak ada aplikasi pembaca file di HP, file tetap aman tersimpan di Download
+                    }
+                }
+
+                JSObject res = new JSObject();
+                res.put("saved", true);
+                res.put("fileName", fileName);
+                res.put("message", "File tersimpan di folder Download: " + fileName);
+                call.resolve(res);
+            } catch (Exception ex) {
+                call.reject("Gagal menyimpan file: " + ex.getMessage());
             }
         });
     }

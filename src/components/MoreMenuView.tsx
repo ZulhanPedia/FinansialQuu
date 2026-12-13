@@ -13,13 +13,11 @@ import {
 import { MenuId } from '../types/finance';
 
 interface MoreMenuViewProps {
-  pendingSyncCount: number;
   currentVersion: string;
   onNavigate: (menu: MenuId) => void;
 }
 
 export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
-  pendingSyncCount,
   currentVersion,
   onNavigate,
 }) => {
@@ -75,14 +73,13 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
       ],
     },
     {
-      title: 'Sinkronisasi & Pengaturan',
+      title: 'Google Sheets & Pengaturan',
       items: [
         {
           id: 'sync_center',
           label: 'Google Sheets',
-          subtitle: 'Kirim, ambil data & atur koneksi',
+          subtitle: 'Cadangkan, ambil data & ekspor Excel',
           Icon: FileSpreadsheet,
-          meta: pendingSyncCount > 0 ? `${pendingSyncCount} belum kirim` : undefined,
         },
         {
           id: 'preferences',

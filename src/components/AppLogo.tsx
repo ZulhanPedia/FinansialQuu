@@ -56,13 +56,29 @@ export const AppLogo: React.FC<AppLogoProps> = ({ sizeClass = 'w-8 h-8' }) => (
   </svg>
 );
 
-export const FinderTrafficLights: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
+export const FinderTrafficLights: React.FC<{ compact?: boolean; syncing?: boolean }> = ({
+  compact = false,
+  syncing = false,
+}) => (
   <div
     className={`flex items-center ${compact ? 'gap-1' : 'gap-1.5'} shrink-0`}
-    aria-hidden="true"
+    aria-label={syncing ? 'Menyinkronkan data' : undefined}
+    aria-hidden={!syncing}
   >
-    <span className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#FF5F57]`} />
-    <span className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#FEBC2E]`} />
-    <span className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#28C840]`} />
+    <span
+      className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#FF5F57] transition-transform ${
+        syncing ? 'fq-dot-bounce-1' : ''
+      }`}
+    />
+    <span
+      className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#FEBC2E] transition-transform ${
+        syncing ? 'fq-dot-bounce-2' : ''
+      }`}
+    />
+    <span
+      className={`${compact ? 'w-2 h-2' : 'w-2.5 h-2.5'} rounded-full bg-[#28C840] transition-transform ${
+        syncing ? 'fq-dot-bounce-3' : ''
+      }`}
+    />
   </div>
 );

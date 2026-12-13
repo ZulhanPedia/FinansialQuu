@@ -15,6 +15,7 @@ import {
   scanReceiptHybrid,
   testReceiptGeminiConnection,
 } from '../services/receiptScanner';
+import { resolveEffectiveEndpoint } from '../services/syncService';
 import {
   Category,
   ReceiptLineItem,
@@ -83,9 +84,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   // Receipt scanning state (Hybrid AI + Offline OCR)
-  const hasSheetsBridge = Boolean(
-    syncConfig?.webAppUrl?.trim().startsWith('https://script.google.com/')
-  );
+  const hasSheetsBridge = resolveEffectiveEndpoint(syncConfig).isConfigured;
   const [lockGeminiAi, setLockGeminiAi] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('fq_lock_gemini_scan');

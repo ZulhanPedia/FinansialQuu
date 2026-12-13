@@ -48,6 +48,30 @@ textarea:focus::placeholder {
   opacity: 0 !important;
 }
 
+@keyframes fq-traffic-bounce {
+  0%, 58%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  26% {
+    transform: translateY(-4.5px) scale(1.16);
+  }
+}
+
+.fq-dot-bounce-1 {
+  animation: fq-traffic-bounce 0.9s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite 0ms;
+  will-change: transform;
+}
+
+.fq-dot-bounce-2 {
+  animation: fq-traffic-bounce 0.9s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite 160ms;
+  will-change: transform;
+}
+
+.fq-dot-bounce-3 {
+  animation: fq-traffic-bounce 0.9s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite 320ms;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

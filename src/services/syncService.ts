@@ -1,11 +1,29 @@
-import { FinanceState, SyncConfig } from '../types/finance';
+import {
+  DEFAULT_MASTER_SECRET_PIN,
+  DEFAULT_MASTER_SHEETS_URL,
+} from '../data/defaultData';
+import { AppPreferences, FinanceState, SheetsSyncMode, SyncConfig } from '../types/finance';
+
+export interface SyncUserCredentials {
+  username?: string;
+  name?: string;
+  email?: string;
+  identifier?: string;
+  authHash?: string;
+}
 
 export interface PingResult {
   ok: boolean;
+  mode?: string;
   spreadsheetName?: string;
   spreadsheetUrl?: string;
   hasGeminiKey?: boolean;
   aiProviders?: string[];
+  user?: {
+    username?: string;
+    name?: string;
+    email?: string;
+  };
   timestamp?: string;
   error?: string;
 }
@@ -14,6 +32,8 @@ export interface PushResult {
   ok: boolean;
   message?: string;
   spreadsheetUrl?: string;
+  spreadsheetName?: string;
+  authError?: boolean;
   timestamp?: string;
   error?: string;
 }
@@ -21,6 +41,9 @@ export interface PushResult {
 export interface PullResult {
   ok: boolean;
   spreadsheetUrl?: string;
+  spreadsheetName?: string;
+  authError?: boolean;
+  notFound?: boolean;
   data?: Partial<
     Pick<
       FinanceState,
@@ -28,6 +51,91 @@ export interface PullResult {
     >
   >;
   error?: string;
+}
+
+export interface MasterAuthResult {
+  ok: boolean;
+  created?: boolean;
+  authError?: boolean;
+  notFound?: boolean;
+  spreadsheetUrl?: string;
+  spreadsheetName?: string;
+  user?: {
+    username: string;
+    name: string;
+    email: string;
+  };
+  error?: string;
+}
+
+export async function hashAuthSecret(raw: string): Promise<string> {
+  const input = `fq_local_salt::${raw}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    try {
+      const encoded = new TextEncoder().encode(input);
+      const buf = await window.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fallback below for non-secure contexts
+    }
+  }
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv_${(h >>> 0).toString(16)}`;
+}
+
+export function resolveEffectiveEndpoint(syncConfig?: SyncConfig): {
+  mode: SheetsSyncMode;
+  webAppUrl: string;
+  secretPin: string;
+  isConfigured: boolean;
+} {
+  const mode: SheetsSyncMode = syncConfig?.mode === 'custom' ? 'custom' : 'default_master';
+  if (mode === 'custom') {
+    const url = (syncConfig?.webAppUrl || '').trim();
+    return {
+      mode: 'custom',
+      webAppUrl: url,
+      secretPin: (syncConfig?.secretPin || '').trim(),
+      isConfigured: url.startsWith('https://script.google.com/'),
+    };
+  }
+  const masterUrl = (syncConfig?.masterWebAppUrl || DEFAULT_MASTER_SHEETS_URL || '').trim();
+  return {
+    mode: 'default_master',
+    webAppUrl: masterUrl,
+    secretPin: DEFAULT_MASTER_SECRET_PIN,
+    isConfigured: masterUrl.startsWith('https://script.google.com/'),
+  };
+}
+
+export function buildSyncUserFromPreferences(
+  prefs?: Partial<AppPreferences>
+): SyncUserCredentials {
+  const email = (prefs?.userEmail || '').trim().toLowerCase();
+  const rawUsername = (prefs?.username || '').trim().toLowerCase();
+  const name = (prefs?.userName || '').trim();
+  const fallbackUsername =
+    rawUsername ||
+    (email.includes('@')
+      ? email.split('@')[0].replace(/[^a-z0-9._-]/g, '')
+      : email.replace(/[^a-z0-9._-]/g, '')) ||
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+  return {
+    username: fallbackUsername,
+    name,
+    email,
+    authHash: (prefs?.authHash || '').trim(),
+  };
 }
 
 function validateUrl(url: string): string {
@@ -81,10 +189,30 @@ function formatAppsScriptError(err: unknown, fallbackErr: string): string {
   return raw || fallbackErr;
 }
 
-export async function pingAppsScript(config: SyncConfig): Promise<PingResult> {
+export async function pingAppsScript(
+  config: SyncConfig,
+  user?: SyncUserCredentials
+): Promise<PingResult> {
   try {
-    const baseUrl = validateUrl(config.webAppUrl);
-    const url = `${baseUrl}?action=ping&pin=${encodeURIComponent(config.secretPin.trim())}`;
+    const endpoint = resolveEffectiveEndpoint(config);
+    const baseUrl = validateUrl(endpoint.webAppUrl);
+
+    if (endpoint.mode === 'default_master') {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'ping',
+          pin: endpoint.secretPin,
+          user,
+        }),
+      });
+      const text = await res.text();
+      return parseAppsScriptJson<PingResult>(text, 'Gagal membaca respons Google Apps Script.');
+    }
+
+    const url = `${baseUrl}?action=ping&pin=${encodeURIComponent(endpoint.secretPin)}`;
     const res = await fetch(url, { method: 'GET', redirect: 'follow' });
     const text = await res.text();
     return parseAppsScriptJson<PingResult>(text, 'Gagal membaca respons Google Apps Script.');
@@ -96,12 +224,74 @@ export async function pingAppsScript(config: SyncConfig): Promise<PingResult> {
   }
 }
 
+export async function registerUserOnMaster(
+  masterUrl: string,
+  user: SyncUserCredentials
+): Promise<MasterAuthResult> {
+  try {
+    const baseUrl = validateUrl(masterUrl);
+    const res = await fetch(baseUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'register_user',
+        pin: DEFAULT_MASTER_SECRET_PIN,
+        user,
+      }),
+    });
+    const text = await res.text();
+    return parseAppsScriptJson<MasterAuthResult>(text, 'Gagal mendaftarkan akun ke Spreadsheet Induk.');
+  } catch (err) {
+    return {
+      ok: false,
+      error: formatAppsScriptError(err, 'Gagal terhubung ke Spreadsheet Induk.'),
+    };
+  }
+}
+
+export async function loginUserOnMaster(
+  masterUrl: string,
+  identifier: string,
+  authHash: string
+): Promise<MasterAuthResult> {
+  try {
+    const baseUrl = validateUrl(masterUrl);
+    const cleanId = identifier.trim().toLowerCase();
+    const res = await fetch(baseUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'login_user',
+        pin: DEFAULT_MASTER_SECRET_PIN,
+        user: {
+          identifier: cleanId,
+          username: cleanId.includes('@') ? undefined : cleanId,
+          email: cleanId.includes('@') ? cleanId : undefined,
+          authHash,
+        },
+      }),
+    });
+    const text = await res.text();
+    return parseAppsScriptJson<MasterAuthResult>(text, 'Gagal memeriksa akun di Spreadsheet Induk.');
+  } catch (err) {
+    return {
+      ok: false,
+      error: formatAppsScriptError(err, 'Gagal menghubungi Spreadsheet Induk.'),
+    };
+  }
+}
+
 export async function pushFinanceSnapshot(
   config: SyncConfig,
   state: FinanceState
 ): Promise<PushResult> {
   try {
-    const baseUrl = validateUrl(config.webAppUrl);
+    const endpoint = resolveEffectiveEndpoint(config);
+    const baseUrl = validateUrl(endpoint.webAppUrl);
+    const user = buildSyncUserFromPreferences(state.preferences);
+
     // Gunakan text/plain agar browser & WebView tidak memicu CORS preflight OPTIONS yang ditolak Apps Script
     const res = await fetch(baseUrl, {
       method: 'POST',
@@ -109,7 +299,8 @@ export async function pushFinanceSnapshot(
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'sync_snapshot',
-        pin: config.secretPin.trim(),
+        pin: endpoint.secretPin,
+        user,
         data: {
           wallets: state.wallets,
           categories: state.categories,
@@ -131,10 +322,31 @@ export async function pushFinanceSnapshot(
   }
 }
 
-export async function pullFinanceSnapshot(config: SyncConfig): Promise<PullResult> {
+export async function pullFinanceSnapshot(
+  config: SyncConfig,
+  preferences?: Partial<AppPreferences>
+): Promise<PullResult> {
   try {
-    const baseUrl = validateUrl(config.webAppUrl);
-    const url = `${baseUrl}?action=pull_all&pin=${encodeURIComponent(config.secretPin.trim())}`;
+    const endpoint = resolveEffectiveEndpoint(config);
+    const baseUrl = validateUrl(endpoint.webAppUrl);
+
+    if (endpoint.mode === 'default_master') {
+      const user = buildSyncUserFromPreferences(preferences);
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'pull_all',
+          pin: endpoint.secretPin,
+          user,
+        }),
+      });
+      const text = await res.text();
+      return parseAppsScriptJson<PullResult>(text, 'Gagal mengambil data dari Spreadsheet.');
+    }
+
+    const url = `${baseUrl}?action=pull_all&pin=${encodeURIComponent(endpoint.secretPin)}`;
     const res = await fetch(url, { method: 'GET', redirect: 'follow' });
     const text = await res.text();
     return parseAppsScriptJson<PullResult>(text, 'Gagal mengambil data dari Spreadsheet.');

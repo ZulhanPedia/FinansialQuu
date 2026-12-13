@@ -4,13 +4,10 @@ import {
   ArrowUpRight,
   Check,
   ChevronRight,
-  Cloud,
-  CloudOff,
   Eye,
   EyeOff,
   Loader2,
   Plus,
-  RefreshCw,
   Sparkles,
   Target,
   Wallet as WalletIcon,
@@ -39,8 +36,6 @@ interface DashboardViewProps {
   goals: SavingsGoal[];
   budgets: BudgetItem[];
   paydayStartDay: number;
-  pendingCount: number;
-  isSyncing: boolean;
   hideBalances: boolean;
   syncConfig?: SyncConfig;
   showNewUserWalletNotice?: boolean;
@@ -54,7 +49,6 @@ interface DashboardViewProps {
     overrideToWalletId?: string
   ) => void;
   onEditTransaction: (tx: Transaction) => void;
-  onQuickSync: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -64,8 +58,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   goals,
   budgets,
   paydayStartDay,
-  pendingCount,
-  isSyncing,
   hideBalances,
   syncConfig,
   showNewUserWalletNotice = false,
@@ -75,7 +67,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onQuickAdd,
   onQuickCommandSave,
   onEditTransaction,
-  onQuickSync,
 }) => {
   const [heroChartMode, setHeroChartMode] = useState<'expense' | 'income'>('expense');
   const [quickInput, setQuickInput] = useState('');
@@ -753,30 +744,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Belum ada target tabungan. Buka menu Target untuk mulai mencatat tujuan menabung Anda.
               </p>
             )}
-
-            <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 min-w-0">
-                {pendingCount > 0 ? (
-                  <CloudOff className="w-4 h-4 text-amber-600 shrink-0" />
-                ) : (
-                  <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                )}
-                <span className="truncate">
-                  {pendingCount > 0
-                    ? `${pendingCount} catatan belum dikirim ke Google Sheets`
-                    : 'Semua catatan aman tersimpan di HP'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={onQuickSync}
-                disabled={isSyncing}
-                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                {isSyncing ? 'Mengirim' : 'Kirim Data'}
-              </button>
-            </div>
           </div>
         </div>
       </div>
@@ -892,9 +859,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {hideBalances
                           ? '••••••'
                           : `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}${formatIDR(tx.amount)}`}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                        {tx.syncStatus === 'synced' ? 'Sudah dikirim' : 'Belum dikirim'}
                       </p>
                     </div>
                   </button>

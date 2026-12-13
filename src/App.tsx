@@ -348,6 +348,7 @@ export function App() {
           setNavTransition(resolveNavTransition(activeMenuRef.current, stateMenu));
           activeMenuRef.current = stateMenu;
           setActiveMenuRaw(stateMenu);
+          window.scrollTo({ top: 0, behavior: 'auto' });
         }
         return;
       }
@@ -359,6 +360,7 @@ export function App() {
         setNavTransition(resolveNavTransition(activeMenuRef.current, fallback));
         activeMenuRef.current = fallback;
         setActiveMenuRaw(fallback);
+        window.scrollTo({ top: 0, behavior: 'auto' });
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -400,6 +402,9 @@ export function App() {
     setNavTransition(resolveNavTransition(curr, resolvedMenu));
     activeMenuRef.current = resolvedMenu;
     setActiveMenuRaw(resolvedMenu);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }, []);
 
   const goBackFromSubMenu = useCallback(() => {
@@ -1891,7 +1896,7 @@ export function App() {
         </header>
 
         {/* Content Viewport */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8 space-y-4">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 lg:py-6 lg:pb-8 space-y-4">
           {/* Auto-detected GitHub APK Update Popup Banner */}
           {hasUpdateAvailable &&
             state.updateConfig.latestRelease &&

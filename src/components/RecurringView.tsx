@@ -169,8 +169,18 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
     setShowModal(false);
   };
 
+  const summary = useMemo(() => {
+    const totalIncome = items
+      .filter((i) => i.type === 'income')
+      .reduce((s, i) => s + i.amount, 0);
+    const totalExpense = items
+      .filter((i) => i.type === 'expense')
+      .reduce((s, i) => s + i.amount, 0);
+    return { totalIncome, totalExpense };
+  }, [items]);
+
   return (
-    <div className="space-y-3.5">
+    <div className="pt-2 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
@@ -189,6 +199,27 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
           Tambah Jadwal
         </button>
       </div>
+
+      {items.length > 0 && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 p-3.5">
+            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              Pemasukan Rutin (+)
+            </p>
+            <p className="text-base sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+              {hideBalances ? 'Rp •••••' : formatIDR(summary.totalIncome)}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-red-50/70 dark:bg-red-950/30 border border-red-200/70 dark:border-red-900/50 p-3.5">
+            <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+              Tagihan Rutin (-)
+            </p>
+            <p className="text-base sm:text-lg font-extrabold text-red-600 dark:text-red-400 tabular-nums mt-0.5">
+              {hideBalances ? 'Rp •••••' : formatIDR(summary.totalExpense)}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-2.5">
         {items.length === 0 && (
@@ -311,10 +342,10 @@ export const RecurringView: React.FC<RecurringViewProps> = ({
       </div>
 
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 pt-14 pb-3 px-3 sm:p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[82dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-5 space-y-3.5 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">

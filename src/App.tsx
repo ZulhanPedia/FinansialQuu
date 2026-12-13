@@ -1507,6 +1507,7 @@ export function App() {
       id: txId,
       type: item.type,
       amount: item.amount,
+      title: item.title,
       categoryId: item.categoryId,
       walletId: item.walletId,
       date: toISODate(now),
@@ -2332,6 +2333,26 @@ export function App() {
                 }));
                 setAutoSyncTick((n) => n + 1);
                 showToast('Jadwal rutin ditambahkan.');
+              }}
+              onUpdateItem={(updated) => {
+                setState((prev) => ({
+                  ...prev,
+                  recurring: prev.recurring.map((r) =>
+                    r.id === updated.id ? updated : r
+                  ),
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast('Jadwal rutin diperbarui.');
+              }}
+              onMarkPeriodDone={(id, periodKey) => {
+                setState((prev) => ({
+                  ...prev,
+                  recurring: prev.recurring.map((r) =>
+                    r.id === id ? { ...r, lastLoggedPeriod: periodKey } : r
+                  ),
+                }));
+                setAutoSyncTick((n) => n + 1);
+                showToast('Ditandai selesai bulan ini tanpa mencatat ulang saldo.');
               }}
               onLogNow={handleLogRecurringNow}
               onDeleteItem={(id) => {

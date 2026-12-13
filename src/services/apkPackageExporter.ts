@@ -140,7 +140,7 @@ const pluginPath = path.join(mainJavaDir, 'ApkInstallerPlugin.java');
 
 const receiptPluginPath = path.join(mainJavaDir, 'ReceiptCameraPlugin.java');
 
-// 1. Add REQUEST_INSTALL_PACKAGES & CAMERA permissions in AndroidManifest.xml
+// 1. Add REQUEST_INSTALL_PACKAGES, CAMERA & media permissions in AndroidManifest.xml
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
   if (!manifest.includes('REQUEST_INSTALL_PACKAGES')) {
@@ -153,6 +153,12 @@ if (fs.existsSync(manifestPath)) {
     manifest = manifest.replace(
       '<uses-permission android:name="android.permission.INTERNET" />',
       '<uses-permission android:name="android.permission.INTERNET" />\\n    <uses-permission android:name="android.permission.CAMERA" />'
+    );
+  }
+  if (!manifest.includes('android.permission.READ_MEDIA_IMAGES')) {
+    manifest = manifest.replace(
+      '<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.INTERNET" />\\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />\\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
     );
   }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
@@ -382,17 +388,19 @@ public class ApkInstallerPlugin extends Plugin {
 \`;
 fs.writeFileSync(pluginPath, pluginJava, 'utf8');
 
-// 3b. Inject native ReceiptCameraPlugin so "Foto Kamera" launches the real Android Camera
+// 3b. Inject native ReceiptCameraPlugin supporting BOTH real Android Camera and Gallery photo picker
 const receiptCameraJava = \`package com.zulhanpedia.finansialquu;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
@@ -408,6 +416,8 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 
 @CapacitorPlugin(
     name = "ReceiptCamera",
@@ -425,6 +435,20 @@ public class ReceiptCameraPlugin extends Plugin {
             return;
         }
         launchCamera(call);
+    }
+
+    @PluginMethod
+    public void pickFromGallery(PluginCall call) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("image/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, "Pilih Foto Struk");
+            startActivityForResult(call, chooser, "onGalleryResult");
+        } catch (Exception ex) {
+            call.reject("Tidak dapat membuka galeri foto: " + ex.getMessage());
+        }
     }
 
     @PermissionCallback
@@ -450,6 +474,9 @@ public class ReceiptCameraPlugin extends Plugin {
 
             Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
             intent.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+                intent.setClipData(ClipData.newRawUri("", photoUri));
+            }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             startActivityForResult(call, intent, "onCameraResult");
         } catch (Exception ex) {
@@ -480,6 +507,53 @@ public class ReceiptCameraPlugin extends Plugin {
         }
 
         try {
+            processImageFileToCall(photoFile, call);
+        } finally {
+            if (photoFile.exists()) {
+                photoFile.delete();
+            }
+        }
+    }
+
+    @ActivityCallback
+    private void onGalleryResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+
+        Uri pickedUri = result.getData().getData();
+        File tempFile = null;
+        try {
+            tempFile = File.createTempFile("galeri_", ".jpg", getContext().getCacheDir());
+            try (InputStream in = getContext().getContentResolver().openInputStream(pickedUri);
+                 FileOutputStream out = new FileOutputStream(tempFile)) {
+                if (in == null) {
+                    call.reject("Tidak dapat membaca foto yang dipilih dari galeri.");
+                    return;
+                }
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = in.read(buf)) != -1) {
+                    out.write(buf, 0, len);
+                }
+            }
+            processImageFileToCall(tempFile, call);
+        } catch (Exception ex) {
+            call.reject("Gagal memproses foto dari galeri: " + ex.getMessage());
+        } finally {
+            if (tempFile != null && tempFile.exists()) {
+                tempFile.delete();
+            }
+        }
+    }
+
+    private void processImageFileToCall(File photoFile, PluginCall call) {
+        try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(photoFile.getAbsolutePath(), bounds);
@@ -497,7 +571,7 @@ public class ReceiptCameraPlugin extends Plugin {
             Bitmap bmp = BitmapFactory.decodeFile(photoFile.getAbsolutePath(), opts);
 
             if (bmp == null) {
-                call.reject("Foto kamera gagal dibaca.");
+                call.reject("Foto gagal dibaca. Pastikan file berupa gambar JPG/PNG.");
                 return;
             }
 
@@ -534,11 +608,7 @@ public class ReceiptCameraPlugin extends Plugin {
             out.put("dataUrl", "data:image/jpeg;base64," + b64);
             call.resolve(out);
         } catch (Exception ex) {
-            call.reject("Gagal memproses foto dari kamera: " + ex.getMessage());
-        } finally {
-            if (photoFile.exists()) {
-                photoFile.delete();
-            }
+            call.reject("Gagal memproses foto: " + ex.getMessage());
         }
     }
 }

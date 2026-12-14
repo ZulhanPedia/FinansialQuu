@@ -54,6 +54,7 @@ interface QuickEntryModalProps {
     time: string;
     note: string;
     items?: ReceiptLineItem[];
+    isReceipt?: boolean;
   }) => void;
 }
 
@@ -139,8 +140,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
     if (editing) {
       const hasItems = Array.isArray(editing.items) && editing.items.length > 0;
-      const initialTab: QuickEntryTab = hasItems ? 'receipt' : editing.type;
-      setActiveTab(initialTab);
+      setActiveTab(editing.type);
       setAmountStr(String(editing.amount));
       setTitle(editing.title || '');
       setPaymentMethod(editing.paymentMethod || '');
@@ -386,6 +386,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       time,
       note: autoReceiptNote,
       items: cleanItems && cleanItems.length > 0 ? cleanItems : undefined,
+      isReceipt: activeTab === 'receipt' ? true : editing?.isReceipt,
     });
 
     const label =
@@ -485,14 +486,16 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
-          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo | Scan Struk */}
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
-            {([
-              { id: 'expense', label: 'Pengeluaran' },
-              { id: 'income', label: 'Pemasukan' },
-              { id: 'transfer', label: 'Pindah Saldo' },
-              { id: 'receipt', label: 'Scan Struk' },
-            ] as const).map((tab) => (
+          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo | Scan Struk (Scan Struk only for + new entry) */}
+          <div className={`grid gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800 ${editing ? 'grid-cols-3' : 'grid-cols-4'}`}>
+            {(
+              [
+                { id: 'expense', label: 'Pengeluaran' },
+                { id: 'income', label: 'Pemasukan' },
+                { id: 'transfer', label: 'Pindah Saldo' },
+                ...(!editing ? [{ id: 'receipt', label: 'Scan Struk' }] : []),
+              ] as { id: QuickEntryTab; label: string }[]
+            ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"

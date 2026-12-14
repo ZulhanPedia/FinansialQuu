@@ -36,6 +36,7 @@ import { PinLockScreen } from './components/PinLockScreen';
 import { PreferencesSecurityView } from './components/PreferencesSecurityView';
 import { PreviewZipTopBar } from './components/PreviewZipTopBar';
 import { QuickEntryModal } from './components/QuickEntryModal';
+import { ReceiptEditModal } from './components/ReceiptEditModal';
 import { RecurringView } from './components/RecurringView';
 import { ReportsView } from './components/ReportsView';
 import { SavingsGoalsView } from './components/SavingsGoalsView';
@@ -421,6 +422,14 @@ export function App() {
     open: false,
     editing: null,
   });
+  const [receiptEditTx, setReceiptEditTx] = useState<Transaction | null>(null);
+  const openEditTransaction = useCallback((tx: Transaction) => {
+    if (tx.isReceipt || (Array.isArray(tx.items) && tx.items.length > 0)) {
+      setReceiptEditTx(tx);
+    } else {
+      setQuickModal({ open: true, editing: tx });
+    }
+  }, []);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !state.preferences.pinEnabled);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -881,6 +890,7 @@ export function App() {
     time: string;
     note: string;
     items?: ReceiptLineItem[];
+    isReceipt?: boolean;
   }) => {
     const nowIso = new Date().toISOString();
     const isEdit = Boolean(data.id);
@@ -899,6 +909,7 @@ export function App() {
       time: data.time,
       note: data.note,
       items: data.items,
+      isReceipt: data.isReceipt,
       syncStatus: 'pending',
       updatedAt: nowIso,
     };
@@ -2054,7 +2065,7 @@ export function App() {
               onNavigate={navigateTo}
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onQuickCommandSave={handleQuickCommandSave}
-              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
+              onEditTransaction={openEditTransaction}
             />
           )}
 
@@ -2065,7 +2076,7 @@ export function App() {
               wallets={state.wallets}
               hideBalances={state.preferences.hideBalances}
               onAddNew={() => setQuickModal({ open: true, editing: null })}
-              onEdit={(tx) => setQuickModal({ open: true, editing: tx })}
+              onEdit={openEditTransaction}
               onDelete={handleDeleteTransaction}
             />
           )}
@@ -2106,6 +2117,7 @@ export function App() {
               wallets={state.wallets}
               hideBalances={state.preferences.hideBalances}
               onExportExcel={() => void handleExportExcel()}
+              onEditTransaction={openEditTransaction}
             />
           )}
 
@@ -2163,7 +2175,7 @@ export function App() {
               debts={state.debts}
               paydayStartDay={state.preferences.paydayStartDay}
               hideBalances={state.preferences.hideBalances}
-              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
+              onEditTransaction={openEditTransaction}
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onLogRecurringNow={handleLogRecurringNow}
             />
@@ -2592,6 +2604,18 @@ export function App() {
         onOpenCategories={() => navigateTo('categories')}
         onClose={() => setQuickModal({ open: false, editing: null })}
         onSave={handleSaveTransaction}
+      />
+
+      {/* Dedicated Receipt Scan Edit Modal */}
+      <ReceiptEditModal
+        transaction={receiptEditTx}
+        categories={state.categories}
+        wallets={state.wallets}
+        onOpenWallets={() => navigateTo('wallets')}
+        onOpenCategories={() => navigateTo('categories')}
+        onClose={() => setReceiptEditTx(null)}
+        onSave={handleSaveTransaction}
+        onDelete={handleDeleteTransaction}
       />
 
       {/* User Login / Profile Modal */}

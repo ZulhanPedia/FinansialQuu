@@ -77,6 +77,7 @@ export interface Transaction {
   time: string; // HH:mm
   note: string;
   items?: ReceiptLineItem[];
+  isReceipt?: boolean;
   syncStatus: SyncStatus;
   updatedAt: string;
 }

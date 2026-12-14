@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Banknote, FileSpreadsheet, Landmark, Receipt, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
+import { Banknote, FileSpreadsheet, Landmark, Pencil, Receipt, Smartphone, TrendingDown, TrendingUp } from 'lucide-react';
 import { Category, Transaction, Wallet } from '../types/finance';
 import { computeWalletBalance, formatIDR, formatShortDate } from '../utils/format';
 import {
@@ -16,6 +16,7 @@ interface ReportsViewProps {
   wallets: Wallet[];
   hideBalances: boolean;
   onExportExcel?: () => void;
+  onEditTransaction?: (tx: Transaction) => void;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -36,6 +37,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   wallets,
   hideBalances,
   onExportExcel,
+  onEditTransaction,
 }) => {
   const recentKeys = useMemo(() => buildRecentSixMonthKeys(), []);
   const [breakdownType, setBreakdownType] = useState<'expense' | 'income'>('expense');
@@ -507,9 +509,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         {wallet?.name || '-'} · 1 transaksi ({items.length} barang)
                       </p>
                     </div>
-                    <span className="text-sm font-extrabold text-red-600 dark:text-red-400 tabular-nums shrink-0">
-                      {hideBalances ? '••••••' : formatIDR(tx.amount)}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-sm font-extrabold text-red-600 dark:text-red-400 tabular-nums">
+                        {hideBalances ? '••••••' : formatIDR(tx.amount)}
+                      </span>
+                      {onEditTransaction && (
+                        <button
+                          type="button"
+                          onClick={() => onEditTransaction(tx)}
+                          aria-label="Edit hasil scan struk"
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60 transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800">

@@ -1,7 +1,6 @@
 import React from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
-import { ModalOverlay } from './ModalOverlay';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -29,8 +28,13 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   if (!open) return null;
 
   return (
-    <ModalOverlay zClass="z-[60]" ariaLabelledBy="confirm-modal-title">
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-4 fq-sheet-enter">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overscroll-none"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+    >
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -82,6 +86,6 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </button>
         </div>
       </div>
-    </ModalOverlay>
+    </div>
   );
 };

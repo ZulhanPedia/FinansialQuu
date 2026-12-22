@@ -27,7 +27,6 @@ import {
 import { formatIDR, generateId, toHHMM, toISODate } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { CategoryIcon } from './CategoryIcon';
-import { ModalOverlay } from './ModalOverlay';
 import { RupiahInput } from './RupiahInput';
 
 type QuickEntryTab = 'expense' | 'income' | 'transfer' | 'receipt';
@@ -54,7 +53,6 @@ interface QuickEntryModalProps {
     time: string;
     note: string;
     items?: ReceiptLineItem[];
-    isReceipt?: boolean;
   }) => void;
 }
 
@@ -140,7 +138,8 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
 
     if (editing) {
       const hasItems = Array.isArray(editing.items) && editing.items.length > 0;
-      setActiveTab(editing.type);
+      const initialTab: QuickEntryTab = hasItems ? 'receipt' : editing.type;
+      setActiveTab(initialTab);
       setAmountStr(String(editing.amount));
       setTitle(editing.title || '');
       setPaymentMethod(editing.paymentMethod || '');
@@ -386,7 +385,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       time,
       note: autoReceiptNote,
       items: cleanItems && cleanItems.length > 0 ? cleanItems : undefined,
-      isReceipt: activeTab === 'receipt' ? true : editing?.isReceipt,
     });
 
     const label =
@@ -422,7 +420,12 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       : 'OCR Offline (Lokal di Perangkat)';
 
   return (
-    <ModalOverlay align="bottom-sm-center" ariaLabel="Catat Transaksi">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4 overscroll-none fq-backdrop-enter"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Catat Transaksi"
+    >
       <div className="relative w-full sm:max-w-lg max-h-[94dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-900 overflow-hidden shadow-2xl border border-zinc-200 dark:border-zinc-800 fq-sheet-enter">
         {/* Header */}
         <div className="bg-zinc-100/90 dark:bg-zinc-800/80 border-b border-zinc-200 dark:border-zinc-800 px-5 pt-4 pb-5 shrink-0">
@@ -486,16 +489,14 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
-          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo | Scan Struk (Scan Struk only for + new entry) */}
-          <div className={`grid gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800 ${editing ? 'grid-cols-3' : 'grid-cols-4'}`}>
-            {(
-              [
-                { id: 'expense', label: 'Pengeluaran' },
-                { id: 'income', label: 'Pemasukan' },
-                { id: 'transfer', label: 'Pindah Saldo' },
-                ...(!editing ? [{ id: 'receipt', label: 'Scan Struk' }] : []),
-              ] as { id: QuickEntryTab; label: string }[]
-            ).map((tab) => (
+          {/* Segmented Tabs: Pengeluaran | Pemasukan | Pindah Saldo | Scan Struk */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+            {([
+              { id: 'expense', label: 'Pengeluaran' },
+              { id: 'income', label: 'Pemasukan' },
+              { id: 'transfer', label: 'Pindah Saldo' },
+              { id: 'receipt', label: 'Scan Struk' },
+            ] as const).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -1067,6 +1068,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
           </button>
         </form>
       </div>
-    </ModalOverlay>
+    </div>
   );
 };

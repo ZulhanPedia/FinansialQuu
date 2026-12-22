@@ -16,7 +16,6 @@ import { Transaction, Wallet, WalletType } from '../types/finance';
 import { computeWalletBalance, formatIDR } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
-import { ModalOverlay } from './ModalOverlay';
 import { RupiahInput } from './RupiahInput';
 
 interface WalletsViewProps {
@@ -488,10 +487,10 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
 
       {/* Edit Wallet Modal (Pencil) */}
       {editTarget && (
-        <ModalOverlay ariaLabel="Edit Dompet atau Bank">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleEditSubmit}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -671,15 +670,15 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               Simpan Perubahan Dompet
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       {/* Quick Transfer Modal (Menu 5) */}
       {transferSource && (
-        <ModalOverlay ariaLabel="Transfer Cepat">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleQuickTransferSubmit}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -800,15 +799,15 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               </>
             )}
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       {/* Add Wallet Modal */}
       {showAdd && (
-        <ModalOverlay ariaLabel="Tambah Dompet atau Rekening">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -949,15 +948,15 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               Simpan Dompet
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       {/* Adjust Balance Modal */}
       {adjustTarget && (
-        <ModalOverlay ariaLabel={`Samakan Saldo ${adjustTarget.name}`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleSubmitAdjust}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -992,7 +991,7 @@ export const WalletsView: React.FC<WalletsViewProps> = ({
               Simpan Perubahan Saldo
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       <ConfirmModal

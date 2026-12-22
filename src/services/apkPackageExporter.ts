@@ -161,6 +161,31 @@ if (fs.existsSync(manifestPath)) {
       '<uses-permission android:name="android.permission.INTERNET" />\\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />\\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
     );
   }
+  if (!manifest.includes('FinansialQuuWidgetProvider')) {
+    const widgetManifestBlock = [
+      '        <receiver',
+      '            android:name=".FinansialQuuWidgetProvider"',
+      '            android:exported="true"',
+      '            android:label="FinansialQuu">',
+      '            <intent-filter>',
+      '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />',
+      '            </intent-filter>',
+      '            <meta-data',
+      '                android:name="android.appwidget.provider"',
+      '                android:resource="@xml/fq_widget_info" />',
+      '        </receiver>',
+      '        <activity',
+      '            android:name=".QuickEntryWidgetActivity"',
+      '            android:exported="false"',
+      '            android:theme="@style/Theme.FqQuickOverlay"',
+      '            android:taskAffinity=""',
+      '            android:excludeFromRecents="true"',
+      '            android:launchMode="singleInstance"',
+      '            android:windowSoftInputMode="stateVisible|adjustResize" />',
+      '    </application>',
+    ].join('\\n');
+    manifest = manifest.replace('</application>', widgetManifestBlock);
+  }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
@@ -615,9 +640,357 @@ public class ReceiptCameraPlugin extends Plugin {
 \`;
 fs.writeFileSync(receiptPluginPath, receiptCameraJava, 'utf8');
 
-// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin & Android back-gesture history handling in MainActivity.java
+// 3c. Inject Android Home Screen Widget Provider, Floating Quick Entry Activity & Capacitor Bridge Plugin
+const widgetProviderPath = path.join(mainJavaDir, 'FinansialQuuWidgetProvider.java');
+const quickActivityPath = path.join(mainJavaDir, 'QuickEntryWidgetActivity.java');
+const widgetPluginPath = path.join(mainJavaDir, 'FinansialQuuWidgetPlugin.java');
+
+const widgetProviderJava = \`package com.zulhanpedia.finansialquu;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.RemoteViews;
+import androidx.core.content.ContextCompat;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class FinansialQuuWidgetProvider extends AppWidgetProvider {
+    public static final String PREFS_NAME = "fq_widget_store";
+    public static final String KEY_SNAPSHOT = "snapshot_json";
+    public static final String KEY_PENDING = "pending_entries_json";
+    public static final String KEY_PENDING_MENU = "pending_open_menu";
+    public static final String EXTRA_OPEN_MENU = "fq_open_menu";
+
+    @Override
+    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        for (int appWidgetId : appWidgetIds) {
+            updateWidget(context, appWidgetManager, appWidgetId);
+        }
+    }
+
+    public static void updateAllWidgets(Context context) {
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            ComponentName component = new ComponentName(context, FinansialQuuWidgetProvider.class);
+            int[] ids = manager.getAppWidgetIds(component);
+            if (ids != null && ids.length > 0) {
+                for (int id : ids) {
+                    updateWidget(context, manager, id);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static PendingIntent makeAppPendingIntent(Context context, String menu, int requestCode) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.putExtra(EXTRA_OPEN_MENU, menu);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(context, requestCode, intent, flags);
+    }
+
+    private static PendingIntent makeQuickEntryPendingIntent(Context context) {
+        Intent intent = new Intent(context, QuickEntryWidgetActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(context, 3001, intent, flags);
+    }
+
+    private static void bindRow(
+        Context context,
+        RemoteViews views,
+        int rowId,
+        int titleId,
+        int subId,
+        int amountId,
+        JSONObject item,
+        boolean hideBalances
+    ) {
+        if (item == null) {
+            views.setViewVisibility(rowId, View.GONE);
+            return;
+        }
+        views.setViewVisibility(rowId, View.VISIBLE);
+        String title = item.optString("title", "Transaksi");
+        String subtitle = item.optString("subtitle", "");
+        String amountText = item.optString("amountText", "");
+        String kind = item.optString("kind", "expense");
+
+        views.setTextViewText(titleId, title);
+        views.setTextViewText(subId, subtitle);
+
+        if ("pending".equals(kind)) {
+            views.setTextViewText(amountId, "Antrean");
+            views.setTextColor(amountId, ContextCompat.getColor(context, R.color.fq_widget_amber));
+        } else {
+            views.setTextViewText(amountId, hideBalances ? "Rp •••" : amountText);
+            int colorRes = R.color.fq_widget_text_primary;
+            if ("income".equals(kind)) {
+                colorRes = R.color.fq_widget_income;
+            } else if ("transfer".equals(kind)) {
+                colorRes = R.color.fq_widget_accent;
+            }
+            views.setTextColor(amountId, ContextCompat.getColor(context, colorRes));
+        }
+    }
+
+    private static void updateWidget(Context context, AppWidgetManager manager, int appWidgetId) {
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.fq_widget_layout);
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+        String totalBalanceText = "Rp 0";
+        boolean hideBalances = false;
+        JSONArray recentArr = new JSONArray();
+        try {
+            String rawSnap = prefs.getString(KEY_SNAPSHOT, "");
+            if (rawSnap != null && !rawSnap.isEmpty()) {
+                JSONObject snap = new JSONObject(rawSnap);
+                totalBalanceText = snap.optString("totalBalanceText", "Rp 0");
+                hideBalances = snap.optBoolean("hideBalances", false);
+                JSONArray r = snap.optJSONArray("recent");
+                if (r != null) recentArr = r;
+            }
+        } catch (Exception ignored) {
+        }
+
+        JSONArray pendingArr = new JSONArray();
+        try {
+            String rawPending = prefs.getString(KEY_PENDING, "[]");
+            if (rawPending != null && !rawPending.isEmpty()) {
+                pendingArr = new JSONArray(rawPending);
+            }
+        } catch (Exception ignored) {
+        }
+
+        views.setTextViewText(R.id.fq_widget_balance, hideBalances ? "Rp •••••••" : totalBalanceText);
+
+        int pendingCount = pendingArr.length();
+        if (pendingCount > 0) {
+            views.setViewVisibility(R.id.fq_widget_pending_badge, View.VISIBLE);
+            views.setTextViewText(R.id.fq_widget_pending_badge, pendingCount + " antrean");
+        } else {
+            views.setViewVisibility(R.id.fq_widget_pending_badge, View.GONE);
+        }
+
+        // Gabungkan antrean terbaru di atas riwayat agar ketikan dari widget langsung terlihat
+        JSONArray displayItems = new JSONArray();
+        for (int i = pendingArr.length() - 1; i >= 0 && displayItems.length() < 3; i--) {
+            JSONObject p = pendingArr.optJSONObject(i);
+            if (p == null) continue;
+            try {
+                JSONObject row = new JSONObject();
+                row.put("title", p.optString("text", "Catatan cepat"));
+                row.put("subtitle", "Menunggu masuk Riwayat & Sheets");
+                row.put("amountText", "Antrean");
+                row.put("kind", "pending");
+                displayItems.put(row);
+            } catch (Exception ignored) {
+            }
+        }
+        for (int i = 0; i < recentArr.length() && displayItems.length() < 3; i++) {
+            JSONObject rItem = recentArr.optJSONObject(i);
+            if (rItem != null) displayItems.put(rItem);
+        }
+
+        if (displayItems.length() == 0) {
+            views.setViewVisibility(R.id.fq_widget_empty, View.VISIBLE);
+            views.setViewVisibility(R.id.fq_widget_row_1, View.GONE);
+            views.setViewVisibility(R.id.fq_widget_row_2, View.GONE);
+            views.setViewVisibility(R.id.fq_widget_row_3, View.GONE);
+        } else {
+            views.setViewVisibility(R.id.fq_widget_empty, View.GONE);
+            bindRow(context, views, R.id.fq_widget_row_1, R.id.fq_widget_row_1_title, R.id.fq_widget_row_1_sub, R.id.fq_widget_row_1_amt, displayItems.optJSONObject(0), hideBalances);
+            bindRow(context, views, R.id.fq_widget_row_2, R.id.fq_widget_row_2_title, R.id.fq_widget_row_2_sub, R.id.fq_widget_row_2_amt, displayItems.optJSONObject(1), hideBalances);
+            bindRow(context, views, R.id.fq_widget_row_3, R.id.fq_widget_row_3_title, R.id.fq_widget_row_3_sub, R.id.fq_widget_row_3_amt, displayItems.optJSONObject(2), hideBalances);
+        }
+
+        PendingIntent openHomePi = makeAppPendingIntent(context, "dashboard", 3002);
+        PendingIntent openTxPi = makeAppPendingIntent(context, "transactions", 3003);
+        PendingIntent quickPi = makeQuickEntryPendingIntent(context);
+
+        views.setOnClickPendingIntent(R.id.fq_widget_header, openHomePi);
+        views.setOnClickPendingIntent(R.id.fq_widget_quick_bar, quickPi);
+        views.setOnClickPendingIntent(R.id.fq_widget_history_box, openTxPi);
+
+        manager.updateAppWidget(appWidgetId, views);
+    }
+}
+\`;
+fs.writeFileSync(widgetProviderPath, widgetProviderJava, 'utf8');
+
+const quickActivityJava = \`package com.zulhanpedia.finansialquu;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.UUID;
+
+public class QuickEntryWidgetActivity extends Activity {
+    private EditText inputField;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.fq_quick_overlay);
+
+        View backdrop = findViewById(R.id.fq_overlay_backdrop);
+        View card = findViewById(R.id.fq_overlay_card);
+        inputField = findViewById(R.id.fq_overlay_input);
+        Button saveBtn = findViewById(R.id.fq_overlay_save);
+        ImageButton closeBtn = findViewById(R.id.fq_overlay_close);
+
+        backdrop.setOnClickListener(v -> finishOverlay());
+        card.setOnClickListener(v -> {
+            // Konsumsi ketukan agar tidak menutup bar melayang
+        });
+        closeBtn.setOnClickListener(v -> finishOverlay());
+        saveBtn.setOnClickListener(v -> saveQuickText());
+
+        inputField.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE
+                || actionId == EditorInfo.IME_ACTION_SEND
+                || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                saveQuickText();
+                return true;
+            }
+            return false;
+        });
+
+        inputField.requestFocus();
+        inputField.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(inputField, InputMethodManager.SHOW_IMPLICIT);
+            }
+        }, 120);
+    }
+
+    private void saveQuickText() {
+        String text = inputField.getText() != null ? inputField.getText().toString().trim() : "";
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Ketik catatan dulu, misal: kopi 5rb gopay", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            SharedPreferences prefs = getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = prefs.getString(FinansialQuuWidgetProvider.KEY_PENDING, "[]");
+            JSONArray arr = (raw != null && !raw.isEmpty()) ? new JSONArray(raw) : new JSONArray();
+
+            JSONObject entry = new JSONObject();
+            entry.put("id", "wq_" + UUID.randomUUID().toString().substring(0, 8));
+            entry.put("text", text);
+            java.text.SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            entry.put("createdAt", isoFmt.format(new Date()));
+            arr.put(entry);
+
+            prefs.edit().putString(FinansialQuuWidgetProvider.KEY_PENDING, arr.toString()).apply();
+            FinansialQuuWidgetProvider.updateAllWidgets(this);
+
+            Toast.makeText(this, "Tersimpan! Akan masuk ke Riwayat & Sheets.", Toast.LENGTH_SHORT).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "Gagal menyimpan catatan cepat.", Toast.LENGTH_SHORT).show();
+        }
+        finishOverlay();
+    }
+
+    private void finishOverlay() {
+        if (inputField != null) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(inputField.getWindowToken(), 0);
+            }
+        }
+        finish();
+        overridePendingTransition(0, 0);
+    }
+}
+\`;
+fs.writeFileSync(quickActivityPath, quickActivityJava, 'utf8');
+
+const widgetPluginJava = \`package com.zulhanpedia.finansialquu;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "FinansialQuuWidget")
+public class FinansialQuuWidgetPlugin extends Plugin {
+    @PluginMethod
+    public void syncSnapshot(PluginCall call) {
+        String payloadJson = call.getString("payloadJson", "");
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(FinansialQuuWidgetProvider.KEY_SNAPSHOT, payloadJson).apply();
+        FinansialQuuWidgetProvider.updateAllWidgets(ctx);
+
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumePendingEntries(PluginCall call) {
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+        String entriesJson = prefs.getString(FinansialQuuWidgetProvider.KEY_PENDING, "[]");
+        prefs.edit().putString(FinansialQuuWidgetProvider.KEY_PENDING, "[]").apply();
+        FinansialQuuWidgetProvider.updateAllWidgets(ctx);
+
+        JSObject res = new JSObject();
+        res.put("entriesJson", entriesJson != null ? entriesJson : "[]");
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumePendingMenu(PluginCall call) {
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+        String menu = prefs.getString(FinansialQuuWidgetProvider.KEY_PENDING_MENU, "");
+        if (menu != null && !menu.isEmpty()) {
+            prefs.edit().remove(FinansialQuuWidgetProvider.KEY_PENDING_MENU).apply();
+        }
+
+        JSObject res = new JSObject();
+        res.put("menu", menu != null ? menu : "");
+        call.resolve(res);
+    }
+}
+\`;
+fs.writeFileSync(widgetPluginPath, widgetPluginJava, 'utf8');
+
+// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin, FinansialQuuWidgetPlugin & Android back-gesture history handling in MainActivity.java
 const mainActivityJava = \`package com.zulhanpedia.finansialquu;
 
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
@@ -627,6 +1000,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ApkInstallerPlugin.class);
         registerPlugin(ReceiptCameraPlugin.class);
+        registerPlugin(FinansialQuuWidgetPlugin.class);
+        storeWidgetMenuIntent(getIntent());
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -642,6 +1017,23 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        storeWidgetMenuIntent(intent);
+    }
+
+    private void storeWidgetMenuIntent(Intent intent) {
+        if (intent == null) return;
+        String menu = intent.getStringExtra(FinansialQuuWidgetProvider.EXTRA_OPEN_MENU);
+        if (menu != null && !menu.trim().isEmpty()) {
+            SharedPreferences prefs = getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(FinansialQuuWidgetProvider.KEY_PENDING_MENU, menu.trim()).apply();
+            intent.removeExtra(FinansialQuuWidgetProvider.EXTRA_OPEN_MENU);
+        }
     }
 }
 \`;
@@ -754,6 +1146,435 @@ const adaptiveXml =
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
 fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
 
+// 6b. Generate adaptive Light/Dark Android Home Screen Widget XML resources (follows system theme)
+const valuesNightDir = path.join(resDir, 'values-night');
+const drawableDir = path.join(resDir, 'drawable');
+const layoutDir = path.join(resDir, 'layout');
+const xmlDir = path.join(resDir, 'xml');
+fs.mkdirSync(valuesNightDir, { recursive: true });
+fs.mkdirSync(drawableDir, { recursive: true });
+fs.mkdirSync(layoutDir, { recursive: true });
+fs.mkdirSync(xmlDir, { recursive: true });
+
+fs.writeFileSync(
+  path.join(valuesDir, 'fq_widget_colors.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    '    <color name="fq_widget_bg">#FFFFFF</color>',
+    '    <color name="fq_widget_border">#E4E4E7</color>',
+    '    <color name="fq_widget_input_bg">#F4F4F5</color>',
+    '    <color name="fq_widget_input_border">#D4D4D8</color>',
+    '    <color name="fq_widget_divider">#F4F4F5</color>',
+    '    <color name="fq_widget_text_primary">#18181B</color>',
+    '    <color name="fq_widget_text_secondary">#71717A</color>',
+    '    <color name="fq_widget_accent">#2563EB</color>',
+    '    <color name="fq_widget_accent_soft">#EFF6FF</color>',
+    '    <color name="fq_widget_income">#16A34A</color>',
+    '    <color name="fq_widget_amber">#D97706</color>',
+    '    <color name="fq_widget_amber_soft">#FEF3C7</color>',
+    '</resources>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(valuesNightDir, 'fq_widget_colors.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    '    <color name="fq_widget_bg">#18181B</color>',
+    '    <color name="fq_widget_border">#27272A</color>',
+    '    <color name="fq_widget_input_bg">#27272A</color>',
+    '    <color name="fq_widget_input_border">#3F3F46</color>',
+    '    <color name="fq_widget_divider">#27272A</color>',
+    '    <color name="fq_widget_text_primary">#F4F4F5</color>',
+    '    <color name="fq_widget_text_secondary">#A1A1AA</color>',
+    '    <color name="fq_widget_accent">#3B82F6</color>',
+    '    <color name="fq_widget_accent_soft">#172554</color>',
+    '    <color name="fq_widget_income">#4ADE80</color>',
+    '    <color name="fq_widget_amber">#FBBF24</color>',
+    '    <color name="fq_widget_amber_soft">#451A03</color>',
+    '</resources>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(valuesDir, 'fq_widget_styles.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    '    <style name="Theme.FqQuickOverlay" parent="android:Theme.Material.Light.NoActionBar">',
+    '        <item name="android:windowIsTranslucent">true</item>',
+    '        <item name="android:windowBackground">@android:color/transparent</item>',
+    '        <item name="android:colorBackgroundCacheHint">@null</item>',
+    '        <item name="android:backgroundDimEnabled">true</item>',
+    '        <item name="android:backgroundDimAmount">0.45</item>',
+    '        <item name="android:windowNoTitle">true</item>',
+    '        <item name="android:windowAnimationStyle">@null</item>',
+    '    </style>',
+    '</resources>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(valuesNightDir, 'fq_widget_styles.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<resources>',
+    '    <style name="Theme.FqQuickOverlay" parent="android:Theme.Material.NoActionBar">',
+    '        <item name="android:windowIsTranslucent">true</item>',
+    '        <item name="android:windowBackground">@android:color/transparent</item>',
+    '        <item name="android:colorBackgroundCacheHint">@null</item>',
+    '        <item name="android:backgroundDimEnabled">true</item>',
+    '        <item name="android:backgroundDimAmount">0.55</item>',
+    '        <item name="android:windowNoTitle">true</item>',
+    '        <item name="android:windowAnimationStyle">@null</item>',
+    '    </style>',
+    '</resources>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_bg.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">',
+    '    <solid android:color="@color/fq_widget_bg" />',
+    '    <stroke android:width="1dp" android:color="@color/fq_widget_border" />',
+    '    <corners android:radius="20dp" />',
+    '</shape>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_input_bg.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">',
+    '    <solid android:color="@color/fq_widget_input_bg" />',
+    '    <stroke android:width="1dp" android:color="@color/fq_widget_input_border" />',
+    '    <corners android:radius="14dp" />',
+    '</shape>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_icon_circle.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">',
+    '    <solid android:color="@color/fq_widget_accent" />',
+    '</shape>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_badge_bg.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">',
+    '    <solid android:color="@color/fq_widget_amber_soft" />',
+    '    <corners android:radius="8dp" />',
+    '</shape>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_save_btn.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">',
+    '    <solid android:color="@color/fq_widget_accent" />',
+    '    <corners android:radius="12dp" />',
+    '</shape>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_ic_bolt.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<vector xmlns:android="http://schemas.android.com/apk/res/android"',
+    '    android:width="18dp" android:height="18dp"',
+    '    android:viewportWidth="24" android:viewportHeight="24">',
+    '    <path android:fillColor="#FFFFFF" android:pathData="M13,2L4,14h7l-1,8 9,-12h-7z"/>',
+    '</vector>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_ic_close.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<vector xmlns:android="http://schemas.android.com/apk/res/android"',
+    '    android:width="20dp" android:height="20dp"',
+    '    android:viewportWidth="24" android:viewportHeight="24">',
+    '    <path android:fillColor="@color/fq_widget_text_secondary" android:pathData="M18.3,5.71a1,1 0,0 0,-1.41 0L12,10.59 7.11,5.7A1,1 0,0 0,5.7 7.11L10.59,12 5.7,16.89a1,1 0,1 0,1.41 1.41L12,13.41l4.89,4.89a1,1 0,0 0,1.41 -1.41L13.41,12l4.89,-4.89a1,1 0,0 0,0 -1.4z"/>',
+    '</vector>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(layoutDir, 'fq_widget_layout.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"',
+    '    android:layout_width="match_parent"',
+    '    android:layout_height="match_parent"',
+    '    android:orientation="vertical"',
+    '    android:padding="14dp"',
+    '    android:background="@drawable/fq_widget_bg">',
+    '',
+    '    <LinearLayout',
+    '        android:id="@+id/fq_widget_header"',
+    '        android:layout_width="match_parent"',
+    '        android:layout_height="wrap_content"',
+    '        android:orientation="vertical">',
+    '        <LinearLayout',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:gravity="center_vertical"',
+    '            android:orientation="horizontal">',
+    '            <TextView',
+    '                android:layout_width="0dp"',
+    '                android:layout_height="wrap_content"',
+    '                android:layout_weight="1"',
+    '                android:text="FinansialQuu · Saldo Siap Pakai"',
+    '                android:textSize="11sp"',
+    '                android:textStyle="bold"',
+    '                android:textColor="@color/fq_widget_text_secondary"',
+    '                android:singleLine="true"',
+    '                android:ellipsize="end" />',
+    '            <TextView',
+    '                android:id="@+id/fq_widget_pending_badge"',
+    '                android:layout_width="wrap_content"',
+    '                android:layout_height="wrap_content"',
+    '                android:paddingLeft="7dp"',
+    '                android:paddingRight="7dp"',
+    '                android:paddingTop="2dp"',
+    '                android:paddingBottom="2dp"',
+    '                android:text="1 antrean"',
+    '                android:textSize="10sp"',
+    '                android:textStyle="bold"',
+    '                android:textColor="@color/fq_widget_amber"',
+    '                android:background="@drawable/fq_widget_badge_bg"',
+    '                android:visibility="gone" />',
+    '        </LinearLayout>',
+    '        <TextView',
+    '            android:id="@+id/fq_widget_balance"',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:layout_marginTop="2dp"',
+    '            android:text="Rp 0"',
+    '            android:textSize="22sp"',
+    '            android:textStyle="bold"',
+    '            android:textColor="@color/fq_widget_text_primary"',
+    '            android:singleLine="true"',
+    '            android:ellipsize="end" />',
+    '    </LinearLayout>',
+    '',
+    '    <LinearLayout',
+    '        android:id="@+id/fq_widget_quick_bar"',
+    '        android:layout_width="match_parent"',
+    '        android:layout_height="40dp"',
+    '        android:layout_marginTop="10dp"',
+    '        android:paddingLeft="8dp"',
+    '        android:paddingRight="12dp"',
+    '        android:gravity="center_vertical"',
+    '        android:orientation="horizontal"',
+    '        android:background="@drawable/fq_widget_input_bg">',
+    '        <ImageView',
+    '            android:layout_width="26dp"',
+    '            android:layout_height="26dp"',
+    '            android:padding="5dp"',
+    '            android:src="@drawable/fq_widget_ic_bolt"',
+    '            android:background="@drawable/fq_widget_icon_circle"',
+    '            android:contentDescription="Catat Cepat" />',
+    '        <TextView',
+    '            android:layout_width="0dp"',
+    '            android:layout_height="wrap_content"',
+    '            android:layout_weight="1"',
+    '            android:layout_marginStart="9dp"',
+    '            android:text="Catat cepat: kopi 5rb gopay..."',
+    '            android:textSize="12sp"',
+    '            android:textColor="@color/fq_widget_text_secondary"',
+    '            android:singleLine="true"',
+    '            android:ellipsize="end" />',
+    '    </LinearLayout>',
+    '',
+    '    <LinearLayout',
+    '        android:id="@+id/fq_widget_history_box"',
+    '        android:layout_width="match_parent"',
+    '        android:layout_height="wrap_content"',
+    '        android:layout_marginTop="10dp"',
+    '        android:orientation="vertical">',
+    '        <TextView',
+    '            android:id="@+id/fq_widget_empty"',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:paddingTop="6dp"',
+    '            android:text="Belum ada riwayat transaksi terbaru."',
+    '            android:textSize="11sp"',
+    '            android:textColor="@color/fq_widget_text_secondary"',
+    '            android:gravity="center" />',
+    '',
+    '        <LinearLayout android:id="@+id/fq_widget_row_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="4dp" android:paddingBottom="4dp" android:visibility="gone">',
+    '            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">',
+    '                <TextView android:id="@+id/fq_widget_row_1_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" android:ellipsize="end" />',
+    '                <TextView android:id="@+id/fq_widget_row_1_sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="10sp" android:textColor="@color/fq_widget_text_secondary" android:singleLine="true" android:ellipsize="end" />',
+    '            </LinearLayout>',
+    '            <TextView android:id="@+id/fq_widget_row_1_amt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" />',
+    '        </LinearLayout>',
+    '',
+    '        <LinearLayout android:id="@+id/fq_widget_row_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="4dp" android:paddingBottom="4dp" android:visibility="gone">',
+    '            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">',
+    '                <TextView android:id="@+id/fq_widget_row_2_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" android:ellipsize="end" />',
+    '                <TextView android:id="@+id/fq_widget_row_2_sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="10sp" android:textColor="@color/fq_widget_text_secondary" android:singleLine="true" android:ellipsize="end" />',
+    '            </LinearLayout>',
+    '            <TextView android:id="@+id/fq_widget_row_2_amt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" />',
+    '        </LinearLayout>',
+    '',
+    '        <LinearLayout android:id="@+id/fq_widget_row_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="4dp" android:paddingBottom="2dp" android:visibility="gone">',
+    '            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">',
+    '                <TextView android:id="@+id/fq_widget_row_3_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" android:ellipsize="end" />',
+    '                <TextView android:id="@+id/fq_widget_row_3_sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="10sp" android:textColor="@color/fq_widget_text_secondary" android:singleLine="true" android:ellipsize="end" />',
+    '            </LinearLayout>',
+    '            <TextView android:id="@+id/fq_widget_row_3_amt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/fq_widget_text_primary" android:singleLine="true" />',
+    '        </LinearLayout>',
+    '    </LinearLayout>',
+    '</LinearLayout>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(layoutDir, 'fq_quick_overlay.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"',
+    '    android:id="@+id/fq_overlay_backdrop"',
+    '    android:layout_width="match_parent"',
+    '    android:layout_height="match_parent"',
+    '    android:padding="16dp">',
+    '    <LinearLayout',
+    '        android:id="@+id/fq_overlay_card"',
+    '        android:layout_width="match_parent"',
+    '        android:layout_height="wrap_content"',
+    '        android:layout_gravity="bottom"',
+    '        android:layout_marginBottom="12dp"',
+    '        android:orientation="vertical"',
+    '        android:padding="14dp"',
+    '        android:elevation="12dp"',
+    '        android:background="@drawable/fq_widget_bg">',
+    '        <LinearLayout',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:gravity="center_vertical"',
+    '            android:orientation="horizontal">',
+    '            <ImageView',
+    '                android:layout_width="24dp"',
+    '                android:layout_height="24dp"',
+    '                android:padding="4dp"',
+    '                android:src="@drawable/fq_widget_ic_bolt"',
+    '                android:background="@drawable/fq_widget_icon_circle"',
+    '                android:contentDescription="Catat Cepat" />',
+    '            <TextView',
+    '                android:layout_width="0dp"',
+    '                android:layout_height="wrap_content"',
+    '                android:layout_weight="1"',
+    '                android:layout_marginStart="8dp"',
+    '                android:text="Catat Cepat FinansialQuu"',
+    '                android:textSize="14sp"',
+    '                android:textStyle="bold"',
+    '                android:textColor="@color/fq_widget_text_primary" />',
+    '            <ImageButton',
+    '                android:id="@+id/fq_overlay_close"',
+    '                android:layout_width="32dp"',
+    '                android:layout_height="32dp"',
+    '                android:background="@android:color/transparent"',
+    '                android:src="@drawable/fq_widget_ic_close"',
+    '                android:contentDescription="Tutup" />',
+    '        </LinearLayout>',
+    '        <TextView',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:layout_marginTop="4dp"',
+    '            android:text="Otomatis masuk antrean Riwayat &amp; Google Sheets saat aplikasi aktif"',
+    '            android:textSize="11sp"',
+    '            android:textColor="@color/fq_widget_text_secondary" />',
+    '        <LinearLayout',
+    '            android:layout_width="match_parent"',
+    '            android:layout_height="wrap_content"',
+    '            android:layout_marginTop="10dp"',
+    '            android:gravity="center_vertical"',
+    '            android:orientation="horizontal">',
+    '            <EditText',
+    '                android:id="@+id/fq_overlay_input"',
+    '                android:layout_width="0dp"',
+    '                android:layout_height="44dp"',
+    '                android:layout_weight="1"',
+    '                android:paddingLeft="12dp"',
+    '                android:paddingRight="12dp"',
+    '                android:hint="Contoh: kopi 5rb pakai seabank"',
+    '                android:textColor="@color/fq_widget_text_primary"',
+    '                android:textColorHint="@color/fq_widget_text_secondary"',
+    '                android:textSize="13sp"',
+    '                android:singleLine="true"',
+    '                android:imeOptions="actionDone"',
+    '                android:inputType="textCapSentences"',
+    '                android:background="@drawable/fq_widget_input_bg" />',
+    '            <Button',
+    '                android:id="@+id/fq_overlay_save"',
+    '                android:layout_width="wrap_content"',
+    '                android:layout_height="44dp"',
+    '                android:layout_marginStart="8dp"',
+    '                android:paddingLeft="16dp"',
+    '                android:paddingRight="16dp"',
+    '                android:text="Simpan"',
+    '                android:textAllCaps="false"',
+    '                android:textSize="13sp"',
+    '                android:textStyle="bold"',
+    '                android:textColor="#FFFFFF"',
+    '                android:background="@drawable/fq_widget_save_btn" />',
+    '        </LinearLayout>',
+    '    </LinearLayout>',
+    '</FrameLayout>',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
+fs.writeFileSync(
+  path.join(xmlDir, 'fq_widget_info.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"',
+    '    android:minWidth="250dp"',
+    '    android:minHeight="145dp"',
+    '    android:minResizeWidth="220dp"',
+    '    android:minResizeHeight="120dp"',
+    '    android:targetCellWidth="4"',
+    '    android:targetCellHeight="2"',
+    '    android:updatePeriodMillis="1800000"',
+    '    android:initialLayout="@layout/fq_widget_layout"',
+    '    android:previewLayout="@layout/fq_widget_layout"',
+    '    android:previewImage="@mipmap/ic_launcher"',
+    '    android:resizeMode="horizontal|vertical"',
+    '    android:widgetCategory="home_screen" />',
+  ].join('\\n') + '\\n',
+  'utf8'
+);
+
 // 7. Mitigate Maven Central HTTP 429 rate-limits by prepending Google's Maven Central mirror & limiting worker concurrency
 const rootBuildGradlePath = path.join(androidRoot, 'build.gradle');
 if (fs.existsSync(rootBuildGradlePath)) {
@@ -775,7 +1596,7 @@ if (fs.existsSync(gradlePropsPath)) {
   }
 }
 
-console.log('Android 10+ (minSdk 29) APK installer & icon setup complete for com.zulhanpedia.finansialquu');
+console.log('Android 10+ (minSdk 29) APK installer, adaptive widget & icon setup complete for com.zulhanpedia.finansialquu');
 `;
 
 export const GITHUB_WORKFLOW_APK = `name: Build FinansialQuu APK & Sequential Release
@@ -1040,110 +1861,53 @@ Setiap kali \`git push\` ke \`main\`:
 - Saat aplikasi dibuka, popup pembaruan otomatis muncul jika ada versi baru di \`ZulhanPedia/FinansialQuu\`, dapat diunduh & dipasang langsung di dalam aplikasi, serta menampilkan popup log pembaruan setelah berhasil update.
 `;
 
-function resolvePosixJoin(fromFile: string, spec: string): string {
-  const parts = fromFile.split('/').slice(0, -1);
-  for (const seg of spec.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join('/');
-}
-
-async function fetchRawProjectFile(relPath: string): Promise<string | null> {
-  try {
-    const res = await fetch(`/${relPath}?raw`);
-    if (!res.ok) return null;
-    const rawModule = await res.text();
-    if (/^\s*export\s+default\s+/.test(rawModule)) {
-      const jsonPart = rawModule.replace(/^\s*export\s+default\s+/, '').replace(/;?\s*$/, '');
-      const parsed = JSON.parse(jsonPart);
-      return typeof parsed === 'string' ? parsed : null;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-async function ensureMissingRelativeImportsInZip(zip: JSZip): Promise<boolean> {
-  const exts = ['', '.tsx', '.ts', '.jsx', '.js', '.css', '.json'];
-  const importRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(['"](\.[^'"]+)['"]\)/g;
-  const scanned = new Set<string>();
-  let patched = false;
-
-  let passAgain = true;
-  while (passAgain) {
-    passAgain = false;
-    const currentFiles = Object.keys(zip.files);
-    for (const filePath of currentFiles) {
-      if (scanned.has(filePath) || !/\.(tsx?|jsx?)$/.test(filePath)) continue;
-      scanned.add(filePath);
-      const entry = zip.file(filePath);
-      if (!entry) continue;
-      const content = await entry.async('string');
-      let match: RegExpExecArray | null;
-      importRe.lastIndex = 0;
-      while ((match = importRe.exec(content)) !== null) {
-        const spec = match[1] || match[2];
-        if (!spec) continue;
-        const basePath = resolvePosixJoin(filePath, spec);
-        const alreadyPresent = exts.some((ext) => Boolean(zip.file(`${basePath}${ext}`)));
-        if (alreadyPresent) continue;
-
-        const hasExplicitExt = /\.[a-z0-9]+$/i.test(basePath);
-        const candidateExts = hasExplicitExt ? [''] : ['.tsx', '.ts', '.jsx', '.js', '.css', '.json'];
-
-        for (const ext of candidateExts) {
-          const candidate = `${basePath}${ext}`;
-          const fetched = await fetchRawProjectFile(candidate);
-          if (fetched !== null) {
-            zip.file(candidate, fetched);
-            patched = true;
-            passAgain = true;
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  return patched;
-}
-
 export async function downloadTermuxGitHubBundle(): Promise<void> {
   // Prefer full runnable project ZIP generated by Express /api/project-zip
   try {
-    const res = await fetch('/api/project-zip');
+    const res = await fetch('/api/project-zip', { cache: 'no-store' });
     if (res.ok) {
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('zip') || contentType.includes('octet-stream')) {
-        const rawBuf = await res.arrayBuffer();
-        if (rawBuf.byteLength > 1024) {
-          let finalBlob: Blob;
-          try {
-            const zip = await JSZip.loadAsync(rawBuf);
-            const wasPatched = await ensureMissingRelativeImportsInZip(zip);
-            finalBlob = wasPatched
-              ? await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
-              : new Blob([rawBuf], { type: 'application/zip' });
-          } catch {
-            finalBlob = new Blob([rawBuf], { type: 'application/zip' });
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const hasZipHeader =
+          bytes.length > 1024 &&
+          bytes[0] === 0x50 &&
+          bytes[1] === 0x4b &&
+          bytes[2] === 0x03 &&
+          bytes[3] === 0x04;
+        let hasEocd = false;
+        const scanStart = Math.max(0, bytes.length - 65557);
+        for (let i = bytes.length - 4; i >= scanStart; i--) {
+          if (
+            bytes[i] === 0x50 &&
+            bytes[i + 1] === 0x4b &&
+            bytes[i + 2] === 0x05 &&
+            bytes[i + 3] === 0x06
+          ) {
+            hasEocd = true;
+            break;
           }
-
-          const url = URL.createObjectURL(finalBlob);
+        }
+        if (hasZipHeader && hasEocd) {
+          const blob = new Blob([bytes], { type: 'application/zip' });
+          const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
           a.download = 'FinansialQuu-Termux-GitHub-APK.zip';
           document.body.appendChild(a);
           a.click();
           a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 15000);
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
           return;
         }
+        throw new Error('File ZIP yang diterima belum lengkap/rusak. Silakan coba unduh ulang.');
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('belum lengkap')) {
+      throw err;
+    }
     // Fall back to offline client-side kit zip if running outside server (e.g., native APK)
   }
 

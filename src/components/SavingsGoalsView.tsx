@@ -4,7 +4,6 @@ import { SavingsGoal, Wallet } from '../types/finance';
 import { formatIDR, formatShortDate, monthsRemaining } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
-import { ModalOverlay } from './ModalOverlay';
 import { RupiahInput } from './RupiahInput';
 
 interface SavingsGoalsViewProps {
@@ -300,10 +299,10 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
 
       {/* Add Goal Modal */}
       {showAddModal && (
-        <ModalOverlay ariaLabel="Buat Target Tabungan Baru">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none">
           <form
             onSubmit={handleCreateGoal}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -418,21 +417,15 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
               Simpan Target
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       {/* Record Savings Add / Use Modal */}
       {txModal && (
-        <ModalOverlay
-          ariaLabel={
-            txModal.kind === 'deposit'
-              ? 'Tambah Uang ke Tabungan'
-              : 'Ambil Uang dari Tabungan'
-          }
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none">
           <form
             onSubmit={handleConfirmGoalTx}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -525,7 +518,7 @@ export const SavingsGoalsView: React.FC<SavingsGoalsViewProps> = ({
               {txModal.kind === 'deposit' ? 'Simpan Tambah Tabungan' : 'Simpan Ambil Tabungan'}
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       <ConfirmModal

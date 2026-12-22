@@ -21,7 +21,6 @@ import {
 import { computeWalletBalance, formatIDR, formatShortDate } from '../utils/format';
 import { useModalBackHandler } from '../utils/useModalBackHandler';
 import { ConfirmModal } from './ConfirmModal';
-import { ModalOverlay } from './ModalOverlay';
 import { RupiahInput } from './RupiahInput';
 
 interface WishlistViewProps {
@@ -481,10 +480,10 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
 
       {/* Add / Edit Modal */}
       {formOpen && (
-        <ModalOverlay ariaLabel={editing ? 'Edit Rencana Belanja' : 'Tambah Rencana Belanja'}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleSubmitForm}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -612,15 +611,15 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
               {editing ? 'Simpan Perubahan' : 'Simpan Rencana'}
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       {/* Mark Bought Modal */}
       {buyTarget && (
-        <ModalOverlay ariaLabel="Konfirmasi Pembelian">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-none fq-backdrop-enter">
           <form
             onSubmit={handleConfirmBuy}
-            className="w-full max-w-md max-h-[86dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-2xl fq-sheet-enter"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-6 space-y-4 shadow-xl fq-sheet-enter"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
@@ -681,7 +680,7 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
               Tandai Sudah Dibeli
             </button>
           </form>
-        </ModalOverlay>
+        </div>
       )}
 
       <ConfirmModal

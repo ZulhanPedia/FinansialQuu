@@ -36,7 +36,6 @@ import { PinLockScreen } from './components/PinLockScreen';
 import { PreferencesSecurityView } from './components/PreferencesSecurityView';
 import { PreviewZipTopBar } from './components/PreviewZipTopBar';
 import { QuickEntryModal } from './components/QuickEntryModal';
-import { ReceiptEditModal } from './components/ReceiptEditModal';
 import { RecurringView } from './components/RecurringView';
 import { ReportsView } from './components/ReportsView';
 import { SavingsGoalsView } from './components/SavingsGoalsView';
@@ -60,7 +59,13 @@ import {
   isNewerVersion,
 } from './services/githubUpdater';
 import { exportFinanceToExcel } from './services/excelExporter';
-import { ParsedQuickCommand } from './services/quickCommandParser';
+import { ParsedQuickCommand, parseQuickCommand } from './services/quickCommandParser';
+import {
+  consumePendingWidgetEntries,
+  consumePendingWidgetMenu,
+  syncWidgetSnapshot,
+  WidgetRecentItem,
+} from './services/widgetBridge';
 import {
   pullFinanceSnapshot,
   pushFinanceSnapshot,
@@ -84,7 +89,14 @@ import {
   WalletType,
   WishlistItem,
 } from './types/finance';
-import { computeWalletBalance, formatIDR, generateId, toHHMM, toISODate } from './utils/format';
+import {
+  computeWalletBalance,
+  formatIDR,
+  formatShortDate,
+  generateId,
+  toHHMM,
+  toISODate,
+} from './utils/format';
 import { markModalClosingForNavigation } from './utils/useModalBackHandler';
 
 const STORAGE_KEY = 'finalsialquu_state_v1';
@@ -422,14 +434,6 @@ export function App() {
     open: false,
     editing: null,
   });
-  const [receiptEditTx, setReceiptEditTx] = useState<Transaction | null>(null);
-  const openEditTransaction = useCallback((tx: Transaction) => {
-    if (tx.isReceipt || (Array.isArray(tx.items) && tx.items.length > 0)) {
-      setReceiptEditTx(tx);
-    } else {
-      setQuickModal({ open: true, editing: tx });
-    }
-  }, []);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !state.preferences.pinEnabled);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -484,6 +488,357 @@ export function App() {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3200);
   }, []);
+
+  const widgetDrainInFlightRef = useRef(false);
+
+  // Sync saldo siap pakai & 3 riwayat terbaru ke widget Android Home Screen
+  useEffect(() => {
+    if (!state.preferences.isLoggedIn) return;
+    const timer = window.setTimeout(() => {
+      const spendableTotal = state.wallets
+        .filter((w) => !w.excludeFromSpendable)
+        .reduce((sum, w) => sum + computeWalletBalance(w, state.transactions), 0);
+
+      const walletMap = new Map(state.wallets.map((w) => [w.id, w.name]));
+      const catMap = new Map(state.categories.map((c) => [c.id, c.name]));
+
+      const sortedRecent = [...state.transactions]
+        .sort((a, b) => {
+          const da = `${a.date || ''}T${a.time || '00:00'}`;
+          const db = `${b.date || ''}T${b.time || '00:00'}`;
+          if (da !== db) return db.localeCompare(da);
+          return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+        })
+        .slice(0, 3);
+
+      const recent: WidgetRecentItem[] = sortedRecent.map((tx) => {
+        const walletLabel =
+          tx.type === 'transfer'
+            ? `${walletMap.get(tx.walletId) || 'Asal'} → ${walletMap.get(tx.toWalletId || '') || 'Tujuan'}`
+            : walletMap.get(tx.walletId) || tx.paymentMethod || catMap.get(tx.categoryId) || '';
+        const dateLabel = formatShortDate(tx.date);
+        const amountText =
+          tx.type === 'income'
+            ? `+${formatIDR(tx.amount)}`
+            : tx.type === 'expense'
+              ? `-${formatIDR(tx.amount)}`
+              : formatIDR(tx.amount);
+        return {
+          title: tx.title || 'Transaksi',
+          subtitle: [walletLabel, dateLabel].filter(Boolean).join(' · '),
+          amountText,
+          kind: tx.type,
+        };
+      });
+
+      void syncWidgetSnapshot({
+        totalBalanceText: formatIDR(spendableTotal),
+        hideBalances: Boolean(state.preferences.hideBalances),
+        recent,
+      });
+    }, 200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    state.preferences.isLoggedIn,
+    state.preferences.hideBalances,
+    state.wallets,
+    state.transactions,
+    state.categories,
+  ]);
+
+  // Konsumsi antrean catatan cepat & arah menu dari widget Android saat app dibuka / kembali aktif
+  const drainWidgetBridge = useCallback(async () => {
+    if (!stateRef.current.preferences.isLoggedIn) return;
+    if (widgetDrainInFlightRef.current) return;
+    widgetDrainInFlightRef.current = true;
+    try {
+      const targetMenu = await consumePendingWidgetMenu();
+      if (targetMenu === 'transactions' || targetMenu === 'dashboard') {
+        navigateTo(targetMenu);
+      }
+
+      const pendingEntries = await consumePendingWidgetEntries();
+      if (pendingEntries.length === 0) return;
+
+      const base = stateRef.current;
+      let nextWallets = base.wallets;
+      let nextCategories = base.categories;
+      const createdWallets: Wallet[] = [];
+      const walletInitialUpdates = new Map<string, number>();
+      const createdCategories: Category[] = [];
+      const createdTransactions: Transaction[] = [];
+      const createdQueueItems: FinanceState['syncQueue'] = [];
+      let addedCount = 0;
+      let skippedCount = 0;
+
+      const resolveOrCreateWallet = (
+        explicitId: string | undefined,
+        suggested: ParsedQuickCommand['suggestedWallet'],
+        noteText: string
+      ): string => {
+        if (explicitId) {
+          const exists = nextWallets.find((w) => w.id === explicitId);
+          if (exists) return exists.id;
+        }
+        if (suggested) {
+          const byName = nextWallets.find(
+            (w) => w.name.trim().toLowerCase() === suggested.name.trim().toLowerCase()
+          );
+          if (byName) return byName.id;
+          const created: Wallet = {
+            id: generateId('w'),
+            name: suggested.name,
+            type: suggested.type,
+            initialBalance: 0,
+            excludeFromSpendable: false,
+            color: suggested.color,
+            note: noteText,
+          };
+          nextWallets = [...nextWallets, created];
+          createdWallets.push(created);
+          return created.id;
+        }
+        return '';
+      };
+
+      for (const entry of pendingEntries) {
+        const rawText = entry.text.trim();
+        if (!rawText) continue;
+
+        const parsed = parseQuickCommand(rawText, nextWallets, nextCategories);
+        const parsedDate = new Date(entry.createdAt);
+        const entryDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+        const entryIso = entryDate.toISOString();
+
+        if (!parsed.valid || parsed.amount <= 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        if (parsed.kind === 'initial_balance') {
+          const fallbackName = parsed.suggestedWallet?.name || parsed.paymentMethod || 'Dompet Baru';
+          const matchedExisting =
+            nextWallets.find((w) => w.id === parsed.matchedWalletId) ||
+            nextWallets.find(
+              (w) => w.name.trim().toLowerCase() === fallbackName.trim().toLowerCase()
+            );
+
+          if (matchedExisting) {
+            walletInitialUpdates.set(matchedExisting.id, parsed.amount);
+            nextWallets = nextWallets.map((w) =>
+              w.id === matchedExisting.id ? { ...w, initialBalance: parsed.amount } : w
+            );
+          } else {
+            const newWallet: Wallet = {
+              id: generateId('w'),
+              name: fallbackName,
+              type: parsed.suggestedWallet?.type || 'ewallet',
+              initialBalance: parsed.amount,
+              excludeFromSpendable: false,
+              color: parsed.suggestedWallet?.color || '#2563EB',
+              note: 'Saldo awal dari Widget Catat Cepat',
+            };
+            nextWallets = [...nextWallets, newWallet];
+            createdWallets.push(newWallet);
+          }
+          addedCount += 1;
+          continue;
+        }
+
+        const txId = generateId('tx');
+
+        if (parsed.type === 'transfer') {
+          let sourceWalletId = resolveOrCreateWallet(
+            parsed.matchedWalletId,
+            parsed.suggestedWallet,
+            'Dibuat otomatis dari Widget Catat Cepat'
+          );
+          if (!sourceWalletId) sourceWalletId = nextWallets[0]?.id || '';
+
+          let destWalletId = resolveOrCreateWallet(
+            parsed.toWalletId,
+            parsed.suggestedToWallet,
+            'Dibuat otomatis dari Widget Catat Cepat'
+          );
+          if (!destWalletId) {
+            destWalletId = nextWallets.find((w) => w.id !== sourceWalletId)?.id || '';
+          }
+
+          if (!sourceWalletId || !destWalletId || sourceWalletId === destWalletId) {
+            skippedCount += 1;
+            continue;
+          }
+
+          const fromName = nextWallets.find((w) => w.id === sourceWalletId)?.name || 'Asal';
+          const toName = nextWallets.find((w) => w.id === destWalletId)?.name || 'Tujuan';
+
+          const newTx: Transaction = {
+            id: txId,
+            type: 'transfer',
+            amount: parsed.amount,
+            title: parsed.title || `Pindah Saldo ${fromName} → ${toName}`,
+            paymentMethod: `${fromName} → ${toName}`,
+            categoryId: 'transfer',
+            walletId: sourceWalletId,
+            toWalletId: destWalletId,
+            date: toISODate(entryDate),
+            time: toHHMM(entryDate),
+            note: parsed.note || 'Dari Widget Android',
+            syncStatus: 'pending',
+            updatedAt: entryIso,
+          };
+
+          createdTransactions.push(newTx);
+          createdQueueItems.push({
+            id: generateId('sq'),
+            action: 'upsert_transaction' as const,
+            entityId: txId,
+            label: `Pindah Saldo: ${fromName} → ${toName} (${formatIDR(parsed.amount)})`,
+            createdAt: entryIso,
+          });
+          addedCount += 1;
+          continue;
+        }
+
+        let targetWalletId = resolveOrCreateWallet(
+          parsed.matchedWalletId,
+          parsed.suggestedWallet,
+          'Dibuat otomatis dari Widget Catat Cepat'
+        );
+        if (!targetWalletId) {
+          targetWalletId = nextWallets[0]?.id || '';
+        }
+        if (!targetWalletId) {
+          const defaultWallet: Wallet = {
+            id: generateId('w'),
+            name: 'Tunai',
+            type: 'cash',
+            initialBalance: 0,
+            excludeFromSpendable: false,
+            color: '#16A34A',
+            note: 'Dibuat otomatis dari Widget Catat Cepat',
+          };
+          nextWallets = [defaultWallet];
+          createdWallets.push(defaultWallet);
+          targetWalletId = defaultWallet.id;
+        }
+
+        let targetCategoryId = parsed.matchedCategoryId;
+        if (!targetCategoryId) {
+          const existingSameName = nextCategories.find(
+            (c) =>
+              c.type === parsed.type &&
+              c.name.toLowerCase() === parsed.suggestedCategory.name.toLowerCase()
+          );
+          if (existingSameName) {
+            targetCategoryId = existingSameName.id;
+          } else {
+            const newCat: Category = {
+              id: generateId('cat'),
+              name: parsed.suggestedCategory.name,
+              type: parsed.type === 'income' ? 'income' : 'expense',
+              icon: parsed.suggestedCategory.icon,
+              color: parsed.suggestedCategory.color,
+            };
+            nextCategories = [...nextCategories, newCat];
+            createdCategories.push(newCat);
+            targetCategoryId = newCat.id;
+          }
+        }
+
+        const newTx: Transaction = {
+          id: txId,
+          type: parsed.type,
+          amount: parsed.amount,
+          title: parsed.title,
+          paymentMethod: parsed.paymentMethod || undefined,
+          categoryId: targetCategoryId,
+          walletId: targetWalletId,
+          date: toISODate(entryDate),
+          time: toHHMM(entryDate),
+          note: parsed.note || 'Dari Widget Android',
+          syncStatus: 'pending',
+          updatedAt: entryIso,
+        };
+
+        createdTransactions.push(newTx);
+        createdQueueItems.push({
+          id: generateId('sq'),
+          action: 'upsert_transaction' as const,
+          entityId: txId,
+          label: `${parsed.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}: ${parsed.title} (${formatIDR(parsed.amount)})`,
+          createdAt: entryIso,
+        });
+        addedCount += 1;
+      }
+
+      if (addedCount > 0) {
+        setState((prev) => {
+          const existingWalletIds = new Set(prev.wallets.map((w) => w.id));
+          const mergedWallets = [
+            ...prev.wallets.map((w) =>
+              walletInitialUpdates.has(w.id)
+                ? { ...w, initialBalance: walletInitialUpdates.get(w.id)! }
+                : w
+            ),
+            ...createdWallets.filter((w) => !existingWalletIds.has(w.id)),
+          ];
+
+          const existingCatIds = new Set(prev.categories.map((c) => c.id));
+          const mergedCategories = [
+            ...prev.categories,
+            ...createdCategories.filter((c) => !existingCatIds.has(c.id)),
+          ];
+
+          const existingTxIds = new Set(prev.transactions.map((t) => t.id));
+          const freshTxs = createdTransactions.filter((t) => !existingTxIds.has(t.id));
+
+          const existingQIds = new Set(prev.syncQueue.map((q) => q.id));
+          const freshQueue = createdQueueItems.filter((q) => !existingQIds.has(q.id));
+
+          return {
+            ...prev,
+            wallets: mergedWallets,
+            categories: mergedCategories,
+            transactions: [...freshTxs.reverse(), ...prev.transactions],
+            syncQueue: [...freshQueue.reverse(), ...prev.syncQueue],
+          };
+        });
+
+        setAutoSyncTick((n) => n + 1);
+        showToast(
+          skippedCount > 0
+            ? `${addedCount} catatan dari widget masuk (${skippedCount} tidak terbaca).`
+            : `${addedCount} catatan dari widget ditambahkan & antre ke Google Sheets.`
+        );
+      } else if (skippedCount > 0) {
+        showToast(`${skippedCount} catatan widget gagal dibaca karena tanpa nominal.`);
+      }
+    } finally {
+      widgetDrainInFlightRef.current = false;
+    }
+  }, [navigateTo, showToast]);
+
+  useEffect(() => {
+    if (!state.preferences.isLoggedIn) return;
+    void drainWidgetBridge();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void drainWidgetBridge();
+      }
+    };
+    const onFocus = () => {
+      void drainWidgetBridge();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [state.preferences.isLoggedIn, drainWidgetBridge]);
 
   const addUpdateLog = useCallback(
     (entry: Omit<UpdateLogEntry, 'id' | 'timestamp'>) => {
@@ -890,7 +1245,6 @@ export function App() {
     time: string;
     note: string;
     items?: ReceiptLineItem[];
-    isReceipt?: boolean;
   }) => {
     const nowIso = new Date().toISOString();
     const isEdit = Boolean(data.id);
@@ -909,7 +1263,6 @@ export function App() {
       time: data.time,
       note: data.note,
       items: data.items,
-      isReceipt: data.isReceipt,
       syncStatus: 'pending',
       updatedAt: nowIso,
     };
@@ -2065,7 +2418,7 @@ export function App() {
               onNavigate={navigateTo}
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onQuickCommandSave={handleQuickCommandSave}
-              onEditTransaction={openEditTransaction}
+              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
             />
           )}
 
@@ -2076,7 +2429,7 @@ export function App() {
               wallets={state.wallets}
               hideBalances={state.preferences.hideBalances}
               onAddNew={() => setQuickModal({ open: true, editing: null })}
-              onEdit={openEditTransaction}
+              onEdit={(tx) => setQuickModal({ open: true, editing: tx })}
               onDelete={handleDeleteTransaction}
             />
           )}
@@ -2117,7 +2470,6 @@ export function App() {
               wallets={state.wallets}
               hideBalances={state.preferences.hideBalances}
               onExportExcel={() => void handleExportExcel()}
-              onEditTransaction={openEditTransaction}
             />
           )}
 
@@ -2175,7 +2527,7 @@ export function App() {
               debts={state.debts}
               paydayStartDay={state.preferences.paydayStartDay}
               hideBalances={state.preferences.hideBalances}
-              onEditTransaction={openEditTransaction}
+              onEditTransaction={(tx) => setQuickModal({ open: true, editing: tx })}
               onQuickAdd={() => setQuickModal({ open: true, editing: null })}
               onLogRecurringNow={handleLogRecurringNow}
             />
@@ -2604,18 +2956,6 @@ export function App() {
         onOpenCategories={() => navigateTo('categories')}
         onClose={() => setQuickModal({ open: false, editing: null })}
         onSave={handleSaveTransaction}
-      />
-
-      {/* Dedicated Receipt Scan Edit Modal */}
-      <ReceiptEditModal
-        transaction={receiptEditTx}
-        categories={state.categories}
-        wallets={state.wallets}
-        onOpenWallets={() => navigateTo('wallets')}
-        onOpenCategories={() => navigateTo('categories')}
-        onClose={() => setReceiptEditTx(null)}
-        onSave={handleSaveTransaction}
-        onDelete={handleDeleteTransaction}
       />
 
       {/* User Login / Profile Modal */}

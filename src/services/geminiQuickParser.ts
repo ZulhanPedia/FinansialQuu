@@ -1,5 +1,10 @@
 import { Category, CategoryIconName, SyncConfig, TransactionType, Wallet } from '../types/finance';
-import { inferWalletMeta, ParsedQuickCommand, parseQuickCommand } from './quickCommandParser';
+import {
+  inferWalletMeta,
+  ParsedQuickCommand,
+  parseQuickCommand,
+  QuickCommandKind,
+} from './quickCommandParser';
 import { resolveEffectiveEndpoint } from './syncService';
 
 export interface GeminiQuickParseResponse {
@@ -27,8 +32,19 @@ const VALID_ICONS: CategoryIconName[] = [
   'wrench',
 ];
 
+const VALID_KINDS: QuickCommandKind[] = [
+  'transaction',
+  'initial_balance',
+  'debt',
+  'debt_payment',
+  'savings',
+  'wishlist',
+  'recurring',
+  'budget',
+];
+
 interface RawGeminiParseData {
-  kind?: 'transaction' | 'initial_balance';
+  kind?: QuickCommandKind;
   type?: 'expense' | 'income' | 'transfer';
   amount?: number;
   title?: string;
@@ -43,6 +59,14 @@ interface RawGeminiParseData {
   matchedCategoryId?: string;
   suggestedCategoryName?: string;
   suggestedCategoryIcon?: string;
+  debtKind?: 'debt' | 'receivable';
+  personName?: string;
+  goalName?: string;
+  savingsAction?: 'deposit' | 'withdraw';
+  recurringType?: 'expense' | 'income';
+  dueDay?: number;
+  frequency?: 'monthly' | 'weekly' | 'yearly';
+  wishlistPriority?: 'high' | 'medium' | 'low';
 }
 
 function isNativeCapacitorRuntime(): boolean {
@@ -130,30 +154,107 @@ function normalizeGeminiPayload(
       ? toWalletExists?.id || (suggestedToWallet ? '' : localFallback.toWalletId || '')
       : undefined;
 
+  const resolvedKind: QuickCommandKind = VALID_KINDS.includes(d.kind as QuickCommandKind)
+    ? (d.kind as QuickCommandKind)
+    : localFallback.kind;
+
   const title = (d.title || '').trim() || localFallback.title;
+  const resolvedDebtKind: 'debt' | 'receivable' | undefined =
+    resolvedKind === 'debt' || resolvedKind === 'debt_payment'
+      ? d.debtKind === 'receivable'
+        ? 'receivable'
+        : d.debtKind === 'debt'
+          ? 'debt'
+          : localFallback.debtKind || 'debt'
+      : undefined;
+
+  const resolvedRecurringType: 'expense' | 'income' | undefined =
+    resolvedKind === 'recurring'
+      ? d.recurringType === 'income'
+        ? 'income'
+        : d.recurringType === 'expense'
+          ? 'expense'
+          : localFallback.recurringType || (txType === 'income' ? 'income' : 'expense')
+      : undefined;
+
+  const resolvedSavingsAction: 'deposit' | 'withdraw' | undefined =
+    resolvedKind === 'savings'
+      ? d.savingsAction === 'withdraw'
+        ? 'withdraw'
+        : d.savingsAction === 'deposit'
+          ? 'deposit'
+          : localFallback.savingsAction || 'deposit'
+      : undefined;
+
+  const dueDayNum = Number(d.dueDay);
+  const dueDay =
+    Number.isFinite(dueDayNum) && dueDayNum >= 1 && dueDayNum <= 31
+      ? Math.min(28, Math.round(dueDayNum))
+      : localFallback.dueDay;
 
   return {
-    kind: d.kind === 'initial_balance' ? 'initial_balance' : 'transaction',
-    valid: amount > 0 && (txType === 'transfer' || Boolean(title)),
-    type: txType,
+    kind: resolvedKind,
+    valid: amount > 0 && (resolvedKind !== 'transaction' || txType === 'transfer' || Boolean(title)),
+    type:
+      resolvedKind === 'debt'
+        ? resolvedDebtKind === 'receivable'
+          ? 'expense'
+          : 'income'
+        : resolvedKind === 'debt_payment'
+          ? resolvedDebtKind === 'receivable'
+            ? 'income'
+            : 'expense'
+          : resolvedKind === 'savings'
+            ? 'transfer'
+            : resolvedKind === 'recurring'
+              ? resolvedRecurringType || 'expense'
+              : txType,
     amount,
     title: title || (txType === 'transfer' ? 'Pindah Saldo' : ''),
-    note: (d.note ?? '').trim(),
+    note: (d.note ?? '').trim() || localFallback.note,
     paymentMethod: (d.paymentMethod ?? '').trim() || localFallback.paymentMethod,
     matchedWalletId: resolvedFromId,
     suggestedWallet,
     toWalletId: resolvedToId,
     suggestedToWallet,
     matchedCategoryId:
-      txType === 'transfer' ? 'transfer' : categoryExists?.id || localFallback.matchedCategoryId,
+      txType === 'transfer' || resolvedKind === 'savings'
+        ? 'transfer'
+        : categoryExists?.id || localFallback.matchedCategoryId,
     suggestedCategory:
-      txType === 'transfer'
-        ? { name: 'Pindah Saldo', icon: 'coins', color: '#2563EB' }
+      txType === 'transfer' || resolvedKind === 'savings'
+        ? { name: resolvedKind === 'savings' ? 'Tabungan' : 'Pindah Saldo', icon: 'coins', color: resolvedKind === 'savings' ? '#16A34A' : '#2563EB' }
         : {
             name: (d.suggestedCategoryName || '').trim() || localFallback.suggestedCategory.name,
             icon: safeIcon,
             color: txType === 'income' ? '#16A34A' : '#2563EB',
           },
+    debtKind: resolvedDebtKind,
+    personName:
+      resolvedKind === 'debt' || resolvedKind === 'debt_payment'
+        ? (d.personName || '').trim() || localFallback.personName || ''
+        : undefined,
+    updateWallet:
+      resolvedKind === 'debt' || resolvedKind === 'debt_payment' ? true : undefined,
+    goalName:
+      resolvedKind === 'savings'
+        ? (d.goalName || '').trim() || localFallback.goalName || title
+        : undefined,
+    savingsAction: resolvedSavingsAction,
+    recurringType: resolvedRecurringType,
+    dueDay,
+    frequency:
+      resolvedKind === 'recurring'
+        ? d.frequency === 'weekly' || d.frequency === 'yearly' || d.frequency === 'monthly'
+          ? d.frequency
+          : localFallback.frequency || 'monthly'
+        : undefined,
+    wishlistPriority:
+      resolvedKind === 'wishlist'
+        ? d.wishlistPriority === 'high' || d.wishlistPriority === 'low' || d.wishlistPriority === 'medium'
+          ? d.wishlistPriority
+          : localFallback.wishlistPriority || 'medium'
+        : undefined,
   };
 }
 

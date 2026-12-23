@@ -15,7 +15,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { parseQuickCommandWithGemini } from '../services/geminiQuickParser';
-import { ParsedQuickCommand, parseQuickCommand } from '../services/quickCommandParser';
+import {
+  ParsedQuickCommand,
+  parseQuickCommand,
+  QuickCommandKind,
+} from '../services/quickCommandParser';
 import {
   BudgetItem,
   Category,
@@ -47,7 +51,12 @@ interface DashboardViewProps {
   onQuickCommandSave: (
     parsed: ParsedQuickCommand,
     overrideWalletId?: string,
-    overrideToWalletId?: string
+    overrideToWalletId?: string,
+    extra?: {
+      personName?: string;
+      goalName?: string;
+      updateWallet?: boolean;
+    }
   ) => void;
   onEditTransaction: (tx: Transaction) => void;
 }
@@ -74,8 +83,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [quickInput, setQuickInput] = useState('');
   const quickInputRef = useRef<HTMLInputElement>(null);
   const [forcedType, setForcedType] = useState<TransactionType | undefined>(undefined);
+  const [forcedKind, setForcedKind] = useState<QuickCommandKind | undefined>(undefined);
   const [selectedWalletId, setSelectedWalletId] = useState<string>('');
   const [selectedToWalletId, setSelectedToWalletId] = useState<string>('');
+  const [personNameOverride, setPersonNameOverride] = useState<string>('');
+  const [goalNameOverride, setGoalNameOverride] = useState<string>('');
+  const [debtUpdateWallet, setDebtUpdateWallet] = useState<boolean>(true);
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
   const [aiParsedOverride, setAiParsedOverride] = useState<{
     input: string;
@@ -86,12 +99,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
 
   const localParsedCommand = useMemo(
-    () => parseQuickCommand(quickInput, wallets, categories, forcedType),
-    [quickInput, wallets, categories, forcedType]
+    () => parseQuickCommand(quickInput, wallets, categories, forcedType, forcedKind),
+    [quickInput, wallets, categories, forcedType, forcedKind]
   );
 
   const parsedCommand = useMemo(() => {
     if (aiParsedOverride && aiParsedOverride.input === quickInput.trim()) {
+      if (forcedKind && forcedKind !== aiParsedOverride.result.kind) {
+        return localParsedCommand;
+      }
       if (forcedType && aiParsedOverride.result.kind === 'transaction') {
         const nextTitle =
           forcedType === 'transfer' && aiParsedOverride.result.type !== 'transfer'
@@ -102,11 +118,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return aiParsedOverride.result;
     }
     return localParsedCommand;
-  }, [aiParsedOverride, quickInput, forcedType, localParsedCommand]);
+  }, [aiParsedOverride, quickInput, forcedType, forcedKind, localParsedCommand]);
 
   const isUsingGeminiResult = Boolean(
-    aiParsedOverride && aiParsedOverride.input === quickInput.trim()
+    aiParsedOverride && aiParsedOverride.input === quickInput.trim() && !forcedKind
   );
+
+  useEffect(() => {
+    setPersonNameOverride(parsedCommand.personName || '');
+  }, [parsedCommand.personName, parsedCommand.kind]);
+
+  useEffect(() => {
+    setGoalNameOverride(parsedCommand.goalName || '');
+  }, [parsedCommand.goalName, parsedCommand.kind]);
+
+  useEffect(() => {
+    if (parsedCommand.kind === 'debt' || parsedCommand.kind === 'debt_payment') {
+      setDebtUpdateWallet(parsedCommand.updateWallet !== false);
+    }
+  }, [parsedCommand.kind, parsedCommand.updateWallet]);
 
   // Keep selected wallet synced with parser's smart match unless user manually picked one
   useEffect(() => {
@@ -159,6 +189,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (res.ok && res.source === 'gemini') {
       setAiParsedOverride({ input: trimmed, result: res.parsed, modelUsed: res.modelUsed });
       setForcedType(undefined);
+      setForcedKind(undefined);
     } else if (res.ok && res.source === 'local') {
       setAiError('Mode offline memakai pembaca otomatis lokal di perangkat.');
     } else {
@@ -171,20 +202,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (!parsedCommand.valid) return;
     const fromId = selectedWalletId || parsedCommand.matchedWalletId;
     const toId = selectedToWalletId || parsedCommand.toWalletId;
-    if (parsedCommand.type === 'transfer' && fromId && toId && fromId === toId) {
+    if (
+      parsedCommand.kind === 'transaction' &&
+      parsedCommand.type === 'transfer' &&
+      fromId &&
+      toId &&
+      fromId === toId
+    ) {
       setAiError('Dompet asal dan tujuan harus berbeda untuk pindah saldo.');
       return;
     }
-    onQuickCommandSave(parsedCommand, fromId, toId);
-    setQuickFeedback(
+    onQuickCommandSave(parsedCommand, fromId, toId, {
+      personName: personNameOverride.trim() || undefined,
+      goalName: goalNameOverride.trim() || undefined,
+      updateWallet: debtUpdateWallet,
+    });
+    const summaryMsg =
       parsedCommand.kind === 'initial_balance'
         ? `${parsedCommand.title} diatur ke ${formatIDR(parsedCommand.amount)}.`
-        : parsedCommand.type === 'transfer'
-          ? `Saldo ${formatIDR(parsedCommand.amount)} dipindahkan.`
-          : `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) tercatat.`
-    );
+        : parsedCommand.kind === 'debt'
+          ? `${parsedCommand.debtKind === 'receivable' ? 'Piutang' : 'Hutang'} ${personNameOverride.trim() || ''} (${formatIDR(parsedCommand.amount)}) tersimpan.`.replace(/\s+/g, ' ')
+          : parsedCommand.kind === 'debt_payment'
+            ? `Pembayaran ${personNameOverride.trim() || ''} (${formatIDR(parsedCommand.amount)}) dicatat.`.replace(/\s+/g, ' ')
+            : parsedCommand.kind === 'savings'
+              ? `${parsedCommand.savingsAction === 'withdraw' ? 'Tarik' : 'Nabung'} ${goalNameOverride.trim() || parsedCommand.goalName || ''} (${formatIDR(parsedCommand.amount)}) dicatat.`.replace(/\s+/g, ' ')
+              : parsedCommand.kind === 'wishlist'
+                ? `Wishlist "${parsedCommand.title}" ditambahkan.`
+                : parsedCommand.kind === 'recurring'
+                  ? `Jadwal rutin "${parsedCommand.title}" ditambahkan.`
+                  : parsedCommand.kind === 'budget'
+                    ? `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) disimpan.`
+                    : parsedCommand.type === 'transfer'
+                      ? `Saldo ${formatIDR(parsedCommand.amount)} dipindahkan.`
+                      : `${parsedCommand.title} (${formatIDR(parsedCommand.amount)}) tercatat.`;
+    setQuickFeedback(summaryMsg);
     setQuickInput('');
     setForcedType(undefined);
+    setForcedKind(undefined);
+    setPersonNameOverride('');
+    setGoalNameOverride('');
+    setDebtUpdateWallet(true);
     setAiParsedOverride(null);
     setAiError(null);
     quickInputRef.current?.blur();
@@ -413,9 +470,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       if (aiParsedOverride && e.target.value.trim() !== aiParsedOverride.input) {
                         setAiParsedOverride(null);
                       }
-                      if (!e.target.value.trim()) setForcedType(undefined);
+                      if (!e.target.value.trim()) {
+                        setForcedType(undefined);
+                        setForcedKind(undefined);
+                      }
                     }}
-                    placeholder="Contoh: minum kopi 5000 pakai gopay"
+                    placeholder="kopi 5rb / hutang 10k dari fais / nabung 50k laptop"
                     aria-label="Kolom Catat Cepat"
                     className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:bg-white dark:focus:bg-zinc-900 transition-colors"
                   />
@@ -461,19 +521,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {quickInput.trim().length > 0 && (
           <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-700/70 p-3 space-y-2.5">
             {parsedCommand.amount > 0 ? (
-              parsedCommand.kind === 'initial_balance' ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-zinc-200/60 dark:border-zinc-700/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Tujuan:
+                    </span>
+                    <select
+                      value={
+                        parsedCommand.kind === 'debt'
+                          ? parsedCommand.debtKind === 'receivable'
+                            ? 'receivable'
+                            : 'debt'
+                          : parsedCommand.kind
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setAiParsedOverride(null);
+                        if (v === 'receivable') {
+                          setForcedKind('debt');
+                          setForcedType('expense');
+                        } else if (v === 'debt') {
+                          setForcedKind('debt');
+                          setForcedType('income');
+                        } else if (v === 'transaction') {
+                          setForcedKind('transaction');
+                          setForcedType(undefined);
+                        } else {
+                          setForcedKind(v as QuickCommandKind);
+                          setForcedType(undefined);
+                        }
+                      }}
+                      aria-label="Pilih menu tujuan Catat Cepat"
+                      className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-bold text-zinc-800 dark:text-zinc-100"
+                    >
+                      <option value="transaction">Transaksi / Saldo</option>
+                      <option value="debt">Utang (Saya Pinjam)</option>
+                      <option value="receivable">Piutang (Dipinjam Orang)</option>
+                      <option value="debt_payment">Bayar / Terima Utang</option>
+                      <option value="savings">Tabungan &amp; Target</option>
+                      <option value="wishlist">Rencana Belanja (Wishlist)</option>
+                      <option value="recurring">Tagihan &amp; Gaji Rutin</option>
+                      <option value="budget">Batas Pengeluaran (Budget)</option>
+                    </select>
+                  </div>
+                  <span className="text-sm font-extrabold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {formatIDR(parsedCommand.amount)}
+                  </span>
+                </div>
+
+              {parsedCommand.kind === 'initial_balance' ? (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
-                        Atur Saldo Awal
-                      </span>
-                      <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                        {parsedCommand.title}
-                      </span>
-                    </div>
-                    <span className="text-sm font-extrabold tabular-nums text-blue-600 dark:text-blue-400">
-                      {formatIDR(parsedCommand.amount)}
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                      Atur Saldo Awal
+                    </span>
+                    <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                      {parsedCommand.title}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
@@ -486,6 +590,176 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     · Nanti setiap belanja pakai dompet ini otomatis memotong saldo.
                   </p>
                 </>
+              ) : parsedCommand.kind === 'debt' || parsedCommand.kind === 'debt_payment' ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                        parsedCommand.kind === 'debt_payment'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                          : parsedCommand.debtKind === 'receivable'
+                            ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                            : 'bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300'
+                      }`}
+                    >
+                      {parsedCommand.kind === 'debt_payment'
+                        ? parsedCommand.debtKind === 'receivable'
+                          ? 'Terima Piutang'
+                          : 'Bayar Utang'
+                        : parsedCommand.debtKind === 'receivable'
+                          ? 'Piutang Baru'
+                          : 'Utang Baru'}
+                    </span>
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {parsedCommand.kind === 'debt'
+                        ? parsedCommand.debtKind === 'receivable'
+                          ? 'Masuk ke daftar Piutang'
+                          : 'Masuk ke daftar Utang'
+                        : 'Otomatis potong sisa catatan'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                      <span className="text-[11px] text-zinc-500 whitespace-nowrap">Nama:</span>
+                      <input
+                        type="text"
+                        value={personNameOverride}
+                        onChange={(e) => setPersonNameOverride(e.target.value)}
+                        placeholder="Misal: Fais"
+                        className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-500">Dompet:</span>
+                      <select
+                        value={selectedWalletId}
+                        onChange={(e) => setSelectedWalletId(e.target.value)}
+                        className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                      >
+                        {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
+                          <option value="">
+                            {parsedCommand.suggestedWallet.name} (otomatis dibuat)
+                          </option>
+                        )}
+                        {wallets.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={debtUpdateWallet}
+                      onChange={(e) => setDebtUpdateWallet(e.target.checked)}
+                      className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    Sekalian ubah saldo dompet ({parsedCommand.type === 'income' ? '+' : '-'}
+                    {formatIDR(parsedCommand.amount)})
+                  </label>
+                </div>
+              ) : parsedCommand.kind === 'savings' ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                      {parsedCommand.savingsAction === 'withdraw' ? 'Tarik Tabungan' : 'Setor Tabungan'}
+                    </span>
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Otomatis masuk menu Tabungan &amp; Target
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                      <span className="text-[11px] text-zinc-500 whitespace-nowrap">Target:</span>
+                      <input
+                        type="text"
+                        value={goalNameOverride}
+                        onChange={(e) => setGoalNameOverride(e.target.value)}
+                        placeholder="Misal: Laptop"
+                        className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-500">Dompet:</span>
+                      <select
+                        value={selectedWalletId}
+                        onChange={(e) => setSelectedWalletId(e.target.value)}
+                        className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                      >
+                        {parsedCommand.suggestedWallet && !parsedCommand.matchedWalletId && (
+                          <option value="">
+                            {parsedCommand.suggestedWallet.name} (otomatis dibuat)
+                          </option>
+                        )}
+                        {wallets.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              ) : parsedCommand.kind === 'wishlist' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-pink-100 dark:bg-pink-950/70 text-pink-700 dark:text-pink-300">
+                      Wishlist
+                    </span>
+                    <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                      {parsedCommand.title}
+                    </span>
+                  </div>
+                  <span>
+                    Prioritas:{' '}
+                    <strong className="text-zinc-800 dark:text-zinc-200">
+                      {parsedCommand.wishlistPriority === 'high'
+                        ? 'Tinggi'
+                        : parsedCommand.wishlistPriority === 'low'
+                          ? 'Rendah'
+                          : 'Sedang'}
+                    </strong>{' '}
+                    · Tidak memotong saldo
+                  </span>
+                </div>
+              ) : parsedCommand.kind === 'recurring' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                        parsedCommand.recurringType === 'income'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {parsedCommand.recurringType === 'income' ? 'Gaji/Masuk Rutin' : 'Tagihan Rutin'}
+                    </span>
+                    <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                      {parsedCommand.title}
+                    </span>
+                  </div>
+                  <span>
+                    {parsedCommand.frequency === 'weekly'
+                      ? 'Mingguan'
+                      : parsedCommand.frequency === 'yearly'
+                        ? 'Tahunan'
+                        : `Tiap tgl ${parsedCommand.dueDay || 1}`}
+                  </span>
+                </div>
+              ) : parsedCommand.kind === 'budget' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300">
+                      Batas Anggaran
+                    </span>
+                    <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                      {matchedCatObj?.name || parsedCommand.suggestedCategory.name}
+                    </span>
+                  </div>
+                  <span>Maksimal {formatIDR(parsedCommand.amount)} / bulan</span>
+                </div>
               ) : (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -651,7 +925,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   )}
                 </>
-              )
+              )}
+              </>
             ) : (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Ketik jumlah uang (contoh <code className="font-mono">5000</code>,{' '}

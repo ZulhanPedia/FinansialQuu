@@ -59,6 +59,7 @@ import {
   isNewerVersion,
 } from './services/githubUpdater';
 import { exportFinanceToExcel } from './services/excelExporter';
+import { executeQuickCommand } from './services/quickCommandExecutor';
 import { ParsedQuickCommand, parseQuickCommand } from './services/quickCommandParser';
 import {
   consumePendingWidgetEntries,
@@ -561,259 +562,46 @@ export function App() {
       const pendingEntries = await consumePendingWidgetEntries();
       if (pendingEntries.length === 0) return;
 
-      const base = stateRef.current;
-      let nextWallets = base.wallets;
-      let nextCategories = base.categories;
-      const createdWallets: Wallet[] = [];
-      const walletInitialUpdates = new Map<string, number>();
-      const createdCategories: Category[] = [];
-      const createdTransactions: Transaction[] = [];
-      const createdQueueItems: FinanceState['syncQueue'] = [];
+      let workingState = stateRef.current;
       let addedCount = 0;
       let skippedCount = 0;
-
-      const resolveOrCreateWallet = (
-        explicitId: string | undefined,
-        suggested: ParsedQuickCommand['suggestedWallet'],
-        noteText: string
-      ): string => {
-        if (explicitId) {
-          const exists = nextWallets.find((w) => w.id === explicitId);
-          if (exists) return exists.id;
-        }
-        if (suggested) {
-          const byName = nextWallets.find(
-            (w) => w.name.trim().toLowerCase() === suggested.name.trim().toLowerCase()
-          );
-          if (byName) return byName.id;
-          const created: Wallet = {
-            id: generateId('w'),
-            name: suggested.name,
-            type: suggested.type,
-            initialBalance: 0,
-            excludeFromSpendable: false,
-            color: suggested.color,
-            note: noteText,
-          };
-          nextWallets = [...nextWallets, created];
-          createdWallets.push(created);
-          return created.id;
-        }
-        return '';
-      };
+      const addedLabels: string[] = [];
 
       for (const entry of pendingEntries) {
         const rawText = entry.text.trim();
         if (!rawText) continue;
 
-        const parsed = parseQuickCommand(rawText, nextWallets, nextCategories);
+        const parsed = parseQuickCommand(rawText, workingState.wallets, workingState.categories);
         const parsedDate = new Date(entry.createdAt);
         const entryDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
-        const entryIso = entryDate.toISOString();
 
-        if (!parsed.valid || parsed.amount <= 0) {
-          skippedCount += 1;
-          continue;
-        }
-
-        if (parsed.kind === 'initial_balance') {
-          const fallbackName = parsed.suggestedWallet?.name || parsed.paymentMethod || 'Dompet Baru';
-          const matchedExisting =
-            nextWallets.find((w) => w.id === parsed.matchedWalletId) ||
-            nextWallets.find(
-              (w) => w.name.trim().toLowerCase() === fallbackName.trim().toLowerCase()
-            );
-
-          if (matchedExisting) {
-            walletInitialUpdates.set(matchedExisting.id, parsed.amount);
-            nextWallets = nextWallets.map((w) =>
-              w.id === matchedExisting.id ? { ...w, initialBalance: parsed.amount } : w
-            );
-          } else {
-            const newWallet: Wallet = {
-              id: generateId('w'),
-              name: fallbackName,
-              type: parsed.suggestedWallet?.type || 'ewallet',
-              initialBalance: parsed.amount,
-              excludeFromSpendable: false,
-              color: parsed.suggestedWallet?.color || '#2563EB',
-              note: 'Saldo awal dari Widget Catat Cepat',
-            };
-            nextWallets = [...nextWallets, newWallet];
-            createdWallets.push(newWallet);
-          }
-          addedCount += 1;
-          continue;
-        }
-
-        const txId = generateId('tx');
-
-        if (parsed.type === 'transfer') {
-          let sourceWalletId = resolveOrCreateWallet(
-            parsed.matchedWalletId,
-            parsed.suggestedWallet,
-            'Dibuat otomatis dari Widget Catat Cepat'
-          );
-          if (!sourceWalletId) sourceWalletId = nextWallets[0]?.id || '';
-
-          let destWalletId = resolveOrCreateWallet(
-            parsed.toWalletId,
-            parsed.suggestedToWallet,
-            'Dibuat otomatis dari Widget Catat Cepat'
-          );
-          if (!destWalletId) {
-            destWalletId = nextWallets.find((w) => w.id !== sourceWalletId)?.id || '';
-          }
-
-          if (!sourceWalletId || !destWalletId || sourceWalletId === destWalletId) {
-            skippedCount += 1;
-            continue;
-          }
-
-          const fromName = nextWallets.find((w) => w.id === sourceWalletId)?.name || 'Asal';
-          const toName = nextWallets.find((w) => w.id === destWalletId)?.name || 'Tujuan';
-
-          const newTx: Transaction = {
-            id: txId,
-            type: 'transfer',
-            amount: parsed.amount,
-            title: parsed.title || `Pindah Saldo ${fromName} → ${toName}`,
-            paymentMethod: `${fromName} → ${toName}`,
-            categoryId: 'transfer',
-            walletId: sourceWalletId,
-            toWalletId: destWalletId,
-            date: toISODate(entryDate),
-            time: toHHMM(entryDate),
-            note: parsed.note || 'Dari Widget Android',
-            syncStatus: 'pending',
-            updatedAt: entryIso,
-          };
-
-          createdTransactions.push(newTx);
-          createdQueueItems.push({
-            id: generateId('sq'),
-            action: 'upsert_transaction' as const,
-            entityId: txId,
-            label: `Pindah Saldo: ${fromName} → ${toName} (${formatIDR(parsed.amount)})`,
-            createdAt: entryIso,
-          });
-          addedCount += 1;
-          continue;
-        }
-
-        let targetWalletId = resolveOrCreateWallet(
-          parsed.matchedWalletId,
-          parsed.suggestedWallet,
-          'Dibuat otomatis dari Widget Catat Cepat'
-        );
-        if (!targetWalletId) {
-          targetWalletId = nextWallets[0]?.id || '';
-        }
-        if (!targetWalletId) {
-          const defaultWallet: Wallet = {
-            id: generateId('w'),
-            name: 'Tunai',
-            type: 'cash',
-            initialBalance: 0,
-            excludeFromSpendable: false,
-            color: '#16A34A',
-            note: 'Dibuat otomatis dari Widget Catat Cepat',
-          };
-          nextWallets = [defaultWallet];
-          createdWallets.push(defaultWallet);
-          targetWalletId = defaultWallet.id;
-        }
-
-        let targetCategoryId = parsed.matchedCategoryId;
-        if (!targetCategoryId) {
-          const existingSameName = nextCategories.find(
-            (c) =>
-              c.type === parsed.type &&
-              c.name.toLowerCase() === parsed.suggestedCategory.name.toLowerCase()
-          );
-          if (existingSameName) {
-            targetCategoryId = existingSameName.id;
-          } else {
-            const newCat: Category = {
-              id: generateId('cat'),
-              name: parsed.suggestedCategory.name,
-              type: parsed.type === 'income' ? 'income' : 'expense',
-              icon: parsed.suggestedCategory.icon,
-              color: parsed.suggestedCategory.color,
-            };
-            nextCategories = [...nextCategories, newCat];
-            createdCategories.push(newCat);
-            targetCategoryId = newCat.id;
-          }
-        }
-
-        const newTx: Transaction = {
-          id: txId,
-          type: parsed.type,
-          amount: parsed.amount,
-          title: parsed.title,
-          paymentMethod: parsed.paymentMethod || undefined,
-          categoryId: targetCategoryId,
-          walletId: targetWalletId,
-          date: toISODate(entryDate),
-          time: toHHMM(entryDate),
-          note: parsed.note || 'Dari Widget Android',
-          syncStatus: 'pending',
-          updatedAt: entryIso,
-        };
-
-        createdTransactions.push(newTx);
-        createdQueueItems.push({
-          id: generateId('sq'),
-          action: 'upsert_transaction' as const,
-          entityId: txId,
-          label: `${parsed.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}: ${parsed.title} (${formatIDR(parsed.amount)})`,
-          createdAt: entryIso,
+        const execRes = executeQuickCommand(parsed, workingState, {
+          entryDate,
+          sourceLabel: 'Widget Android',
         });
-        addedCount += 1;
+
+        if (execRes.ok) {
+          workingState = execRes.nextState;
+          addedCount += 1;
+          addedLabels.push(parsed.title || rawText);
+        } else {
+          skippedCount += 1;
+        }
       }
 
       if (addedCount > 0) {
-        setState((prev) => {
-          const existingWalletIds = new Set(prev.wallets.map((w) => w.id));
-          const mergedWallets = [
-            ...prev.wallets.map((w) =>
-              walletInitialUpdates.has(w.id)
-                ? { ...w, initialBalance: walletInitialUpdates.get(w.id)! }
-                : w
-            ),
-            ...createdWallets.filter((w) => !existingWalletIds.has(w.id)),
-          ];
-
-          const existingCatIds = new Set(prev.categories.map((c) => c.id));
-          const mergedCategories = [
-            ...prev.categories,
-            ...createdCategories.filter((c) => !existingCatIds.has(c.id)),
-          ];
-
-          const existingTxIds = new Set(prev.transactions.map((t) => t.id));
-          const freshTxs = createdTransactions.filter((t) => !existingTxIds.has(t.id));
-
-          const existingQIds = new Set(prev.syncQueue.map((q) => q.id));
-          const freshQueue = createdQueueItems.filter((q) => !existingQIds.has(q.id));
-
-          return {
-            ...prev,
-            wallets: mergedWallets,
-            categories: mergedCategories,
-            transactions: [...freshTxs.reverse(), ...prev.transactions],
-            syncQueue: [...freshQueue.reverse(), ...prev.syncQueue],
-          };
-        });
-
+        const finalState = workingState;
+        stateRef.current = finalState;
+        setState(finalState);
         setAutoSyncTick((n) => n + 1);
+        const preview = addedLabels.slice(0, 2).join(', ');
         showToast(
           skippedCount > 0
-            ? `${addedCount} catatan dari widget masuk (${skippedCount} tidak terbaca).`
-            : `${addedCount} catatan dari widget ditambahkan & antre ke Google Sheets.`
+            ? `${addedCount} catatan widget masuk (${preview}; ${skippedCount} gagal dibaca).`
+            : `${addedCount} catatan widget masuk (${preview}) & antre ke Google Sheets.`
         );
       } else if (skippedCount > 0) {
-        showToast(`${skippedCount} catatan widget gagal dibaca karena tanpa nominal.`);
+        showToast(`${skippedCount} catatan widget gagal dibaca karena tanpa nominal atau target belum ada.`);
       }
     } finally {
       widgetDrainInFlightRef.current = false;
@@ -1298,257 +1086,33 @@ export function App() {
   const handleQuickCommandSave = (
     parsed: ParsedQuickCommand,
     overrideWalletId?: string,
-    overrideToWalletId?: string
+    overrideToWalletId?: string,
+    extra?: {
+      personName?: string;
+      goalName?: string;
+      updateWallet?: boolean;
+    }
   ) => {
-    if (parsed.kind === 'initial_balance') {
-      if (!parsed.valid || parsed.amount <= 0) return;
-      const fallbackName = parsed.suggestedWallet?.name || parsed.paymentMethod || 'Dompet Baru';
-      let savedWalletName = fallbackName;
-
-      setState((prev) => {
-        const requestedId = overrideWalletId || parsed.matchedWalletId;
-        const matchedExisting =
-          prev.wallets.find((w) => w.id === requestedId) ||
-          prev.wallets.find(
-            (w) => w.name.trim().toLowerCase() === fallbackName.trim().toLowerCase()
-          );
-
-        if (matchedExisting) {
-          savedWalletName = matchedExisting.name;
-          return {
-            ...prev,
-            wallets: prev.wallets.map((w) =>
-              w.id === matchedExisting.id ? { ...w, initialBalance: parsed.amount } : w
-            ),
-          };
-        }
-
-        const newWallet: Wallet = {
-          id: generateId('w'),
-          name: fallbackName,
-          type: parsed.suggestedWallet?.type || 'ewallet',
-          initialBalance: parsed.amount,
-          excludeFromSpendable: false,
-          color: parsed.suggestedWallet?.color || '#2563EB',
-          note: 'Saldo awal dari Catat Cepat',
-        };
-        savedWalletName = newWallet.name;
-        return {
-          ...prev,
-          wallets: [...prev.wallets, newWallet],
-        };
-      });
-
-      setAutoSyncTick((n) => n + 1);
-      showToast(`Saldo awal ${savedWalletName} diatur ke ${formatIDR(parsed.amount)}.`);
-      return;
-    }
-
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const txId = generateId('tx');
-
-    if (parsed.type === 'transfer') {
-      if (!parsed.valid || parsed.amount <= 0) return;
-
-      let blockedSameWallet = false;
-      setState((prev) => {
-        let nextWallets = prev.wallets;
-
-        const resolveOrCreateWallet = (
-          explicitId: string | undefined,
-          suggested: ParsedQuickCommand['suggestedWallet']
-        ): string => {
-          if (explicitId) {
-            const exists = nextWallets.find((w) => w.id === explicitId);
-            if (exists) return exists.id;
-          }
-          if (suggested) {
-            const byName = nextWallets.find(
-              (w) => w.name.trim().toLowerCase() === suggested.name.trim().toLowerCase()
-            );
-            if (byName) return byName.id;
-            const created: Wallet = {
-              id: generateId('w'),
-              name: suggested.name,
-              type: suggested.type,
-              initialBalance: 0,
-              excludeFromSpendable: false,
-              color: suggested.color,
-              note: 'Dibuat otomatis dari Catat Cepat',
-            };
-            nextWallets = [...nextWallets, created];
-            return created.id;
-          }
-          return '';
-        };
-
-        let sourceWalletId = resolveOrCreateWallet(
-          overrideWalletId || parsed.matchedWalletId,
-          parsed.suggestedWallet
-        );
-        if (!sourceWalletId) {
-          sourceWalletId = nextWallets[0]?.id || '';
-        }
-
-        let destWalletId = resolveOrCreateWallet(
-          overrideToWalletId || parsed.toWalletId,
-          parsed.suggestedToWallet
-        );
-        if (!destWalletId) {
-          destWalletId = nextWallets.find((w) => w.id !== sourceWalletId)?.id || '';
-        }
-
-        if (!sourceWalletId || !destWalletId || sourceWalletId === destWalletId) {
-          blockedSameWallet = true;
-          return prev;
-        }
-
-        const fromName = nextWallets.find((w) => w.id === sourceWalletId)?.name || 'Asal';
-        const toName = nextWallets.find((w) => w.id === destWalletId)?.name || 'Tujuan';
-
-        const newTx: Transaction = {
-          id: txId,
-          type: 'transfer',
-          amount: parsed.amount,
-          title: parsed.title || `Pindah Saldo ${fromName} → ${toName}`,
-          paymentMethod: `${fromName} → ${toName}`,
-          categoryId: 'transfer',
-          walletId: sourceWalletId,
-          toWalletId: destWalletId,
-          date: toISODate(now),
-          time: toHHMM(now),
-          note: parsed.note,
-          syncStatus: 'pending',
-          updatedAt: nowIso,
-        };
-
-        const queueItem = {
-          id: generateId('sq'),
-          action: 'upsert_transaction' as const,
-          entityId: txId,
-          label: `Pindah Saldo: ${fromName} → ${toName} (${formatIDR(parsed.amount)})`,
-          createdAt: nowIso,
-        };
-
-        return {
-          ...prev,
-          wallets: nextWallets,
-          transactions: [newTx, ...prev.transactions],
-          syncQueue: [queueItem, ...prev.syncQueue],
-        };
-      });
-
-      if (blockedSameWallet) {
-        showToast('Pilih dua dompet yang berbeda untuk pindah saldo.');
-        return;
-      }
-
-      setAutoSyncTick((n) => n + 1);
-      showToast(`${parsed.title || 'Pindah Saldo'} (${formatIDR(parsed.amount)}) dicatat.`);
-      return;
-    }
-
-    setState((prev) => {
-      let nextWallets = prev.wallets;
-      let targetWalletId = overrideWalletId || parsed.matchedWalletId || '';
-
-      if (!targetWalletId && parsed.suggestedWallet) {
-        const existingByName = prev.wallets.find(
-          (w) => w.name.trim().toLowerCase() === parsed.suggestedWallet!.name.trim().toLowerCase()
-        );
-        if (existingByName) {
-          targetWalletId = existingByName.id;
-        } else {
-          const brandWallet: Wallet = {
-            id: generateId('w'),
-            name: parsed.suggestedWallet.name,
-            type: parsed.suggestedWallet.type,
-            initialBalance: 0,
-            excludeFromSpendable: false,
-            color: parsed.suggestedWallet.color,
-            note: 'Dibuat otomatis dari Catat Cepat',
-          };
-          nextWallets = [...prev.wallets, brandWallet];
-          targetWalletId = brandWallet.id;
-        }
-      }
-
-      if (!targetWalletId) {
-        targetWalletId = prev.wallets[0]?.id || '';
-      }
-
-      if (!targetWalletId) {
-        const defaultWallet: Wallet = {
-          id: generateId('w'),
-          name: 'Tunai',
-          type: 'cash',
-          initialBalance: 0,
-          excludeFromSpendable: false,
-          color: '#16A34A',
-          note: 'Dibuat otomatis dari Catat Cepat',
-        };
-        nextWallets = [defaultWallet];
-        targetWalletId = defaultWallet.id;
-      }
-
-      let nextCategories = prev.categories;
-      let targetCategoryId = parsed.matchedCategoryId;
-      if (!targetCategoryId) {
-        const existingSameName = prev.categories.find(
-          (c) =>
-            c.type === parsed.type &&
-            c.name.toLowerCase() === parsed.suggestedCategory.name.toLowerCase()
-        );
-        if (existingSameName) {
-          targetCategoryId = existingSameName.id;
-        } else {
-          const newCat: Category = {
-            id: generateId('cat'),
-            name: parsed.suggestedCategory.name,
-            type: parsed.type === 'income' ? 'income' : 'expense',
-            icon: parsed.suggestedCategory.icon,
-            color: parsed.suggestedCategory.color,
-          };
-          nextCategories = [...prev.categories, newCat];
-          targetCategoryId = newCat.id;
-        }
-      }
-
-      const newTx: Transaction = {
-        id: txId,
-        type: parsed.type,
-        amount: parsed.amount,
-        title: parsed.title,
-        paymentMethod: parsed.paymentMethod || undefined,
-        categoryId: targetCategoryId,
-        walletId: targetWalletId,
-        date: toISODate(now),
-        time: toHHMM(now),
-        note: parsed.note,
-        syncStatus: 'pending',
-        updatedAt: nowIso,
-      };
-
-      const queueItem = {
-        id: generateId('sq'),
-        action: 'upsert_transaction' as const,
-        entityId: txId,
-        label: `${parsed.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}: ${parsed.title} (${formatIDR(parsed.amount)})`,
-        createdAt: nowIso,
-      };
-
-      return {
-        ...prev,
-        wallets: nextWallets,
-        categories: nextCategories,
-        transactions: [newTx, ...prev.transactions],
-        syncQueue: [queueItem, ...prev.syncQueue],
-      };
+    const execRes = executeQuickCommand(parsed, stateRef.current, {
+      overrideWalletId,
+      overrideToWalletId,
+      overridePersonName: extra?.personName,
+      overrideGoalName: extra?.goalName,
+      overrideUpdateWallet: extra?.updateWallet,
+      sourceLabel: 'Catat Cepat',
     });
 
-    setAutoSyncTick((n) => n + 1);
-    showToast(`${parsed.title} (${formatIDR(parsed.amount)}) dicatat.`);
+    if (!execRes.ok) {
+      showToast(execRes.message);
+      return;
+    }
+
+    stateRef.current = execRes.nextState;
+    setState(execRes.nextState);
+    if (execRes.shouldSync) {
+      setAutoSyncTick((n) => n + 1);
+    }
+    showToast(execRes.message);
   };
 
   const handleDeleteTransaction = (id: string) => {

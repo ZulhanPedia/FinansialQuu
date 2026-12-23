@@ -1,7 +1,17 @@
 import { Category, CategoryIconName, TransactionType, Wallet } from '../types/finance';
 
+export type QuickCommandKind =
+  | 'transaction'
+  | 'initial_balance'
+  | 'debt'
+  | 'debt_payment'
+  | 'savings'
+  | 'wishlist'
+  | 'recurring'
+  | 'budget';
+
 export interface ParsedQuickCommand {
-  kind: 'transaction' | 'initial_balance';
+  kind: QuickCommandKind;
   valid: boolean;
   type: TransactionType;
   amount: number;
@@ -26,6 +36,16 @@ export interface ParsedQuickCommand {
     icon: CategoryIconName;
     color: string;
   };
+  // Multi-menu fields
+  debtKind?: 'debt' | 'receivable';
+  personName?: string;
+  updateWallet?: boolean;
+  goalName?: string;
+  savingsAction?: 'deposit' | 'withdraw';
+  recurringType?: 'expense' | 'income';
+  dueDay?: number;
+  frequency?: 'monthly' | 'weekly' | 'yearly';
+  wishlistPriority?: 'high' | 'medium' | 'low';
 }
 
 interface PaymentRule {
@@ -911,19 +931,443 @@ function detectTransferCommand(
   };
 }
 
+const MULTI_AMOUNT_RE =
+  /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
+
+function extractFirstAmount(text: string): {
+  amount: number;
+  cleaned: string;
+} {
+  // Remove "tgl/tanggal XX" temporarily so day numbers are never mistaken for Rupiah amounts
+  const withoutDueDay = text.replace(/\b(?:tiap\s+|setiap\s+)?(?:tgl|tanggal)\.?\s*\d{1,2}\b/gi, ' ');
+  const m = MULTI_AMOUNT_RE.exec(withoutDueDay);
+  if (!m) {
+    return { amount: 0, cleaned: cleanSpaces(text) };
+  }
+  const amount = parseAmountToken(m[2], m[3]);
+  const full = m[1];
+  const start = m.index + (m[0].length - full.length);
+  const end = m.index + m[0].length;
+  const cleaned = cleanSpaces(`${withoutDueDay.slice(0, start)} ${withoutDueDay.slice(end)}`);
+  return { amount, cleaned };
+}
+
+function extractDueDay(text: string): number | undefined {
+  const m = text.match(/\b(?:tgl|tanggal)\.?\s*(\d{1,2})\b/i);
+  if (!m) return undefined;
+  const d = Number(m[1]);
+  if (!Number.isFinite(d) || d < 1 || d > 31) return undefined;
+  return Math.min(28, d);
+}
+
+function cleanPersonLabel(raw: string): string {
+  const cleaned = cleanSpaces(
+    raw
+      .replace(/\b(?:saldo|uang|dana|sebesar|senilai|buat|untuk|catatan|note|dengan|pakai|pake|via|lewat|masuk|ke|dari|di|ya|dong|nya)\b/gi, ' ')
+      .replace(/[.,;:!?-]+$/g, '')
+  );
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .slice(0, 3)
+    .map((w) => capitalizeFirst(w))
+    .join(' ');
+}
+
+function detectBudgetCommand(
+  input: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forced = false
+): ParsedQuickCommand | null {
+  if (!forced && !/\b(?:budget|anggaran|batas\s+(?:pengeluaran|belanja|jajan)|limit\s+(?:pengeluaran|belanja|jajan|makan|transport|kopi|kebutuhan))\b/i.test(input)) {
+    return null;
+  }
+
+  const { amount, cleaned } = extractFirstAmount(input);
+  let target = cleanSpaces(
+    cleaned.replace(
+      /\b(?:set|atur|buat|ubah|ganti|tambah)?\s*(?:budget|anggaran|batas\s+pengeluaran|batas|limit)\s*(?:bulanan|per\s*bulan|sebulan)?\b/gi,
+      ' '
+    )
+  );
+  target = cleanSpaces(target.replace(/^(?:untuk|buat|kategori)\s+/i, ''));
+  const label = capitalizeFirst(target || 'Pengeluaran');
+  const { matchedCategoryId, suggestedCategory } = suggestCategory(label, 'expense', categories);
+
+  return {
+    kind: 'budget',
+    valid: amount > 0 && Boolean(label),
+    type: 'expense',
+    amount,
+    title: `Batas ${label}`,
+    note: 'Batas pengeluaran bulanan',
+    paymentMethod: '',
+    matchedWalletId: wallets[0]?.id || '',
+    matchedCategoryId,
+    suggestedCategory,
+  };
+}
+
+function detectRecurringCommand(
+  input: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forced = false
+): ParsedQuickCommand | null {
+  const hasStrongRecurring =
+    /\b(?:rutin|berulang|langganan|tiap\s+(?:bulan|minggu|tahun|tgl|tanggal)|setiap\s+(?:bulan|minggu|tahun|tgl|tanggal)|bulanan|mingguan|tahunan|per\s*bulan|per\s*minggu|per\s*tahun)\b/i.test(
+      input
+    );
+  if (!forced && !hasStrongRecurring) {
+    return null;
+  }
+  // Do not steal explicit savings/wishlist/debt commands unless forced
+  if (!forced && /\b(?:nabung|tabung|tabungan|wishlist|mau\s+beli|ingin\s+beli|pengen\s+beli|hutang|utang|piutang)\b/i.test(input)) {
+    return null;
+  }
+
+  const dueDay = extractDueDay(input);
+  const frequency: 'monthly' | 'weekly' | 'yearly' = /\b(?:mingguan|tiap\s+minggu|setiap\s+minggu|per\s*minggu)\b/i.test(input)
+    ? 'weekly'
+    : /\b(?:tahunan|tiap\s+tahun|setiap\s+tahun|per\s*tahun)\b/i.test(input)
+      ? 'yearly'
+      : 'monthly';
+
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    input,
+    wallets
+  );
+  const { amount, cleaned } = extractFirstAmount(cleanedText);
+
+  let title = cleanSpaces(
+    cleaned.replace(
+      /\b(?:rutin|berulang|bulanan|mingguan|tahunan|per\s*bulan|per\s*minggu|per\s*tahun|tiap\s+(?:bulan|minggu|tahun)|setiap\s+(?:bulan|minggu|tahun)|tiap|setiap|sebesar|senilai)\b/gi,
+      ' '
+    )
+  );
+  title = capitalizeFirst(title || 'Jadwal Rutin');
+
+  const isIncome =
+    /\b(?:gaji|gajian|upah|honor|tunjangan|beasiswa|uang\s+saku|komisi|dividen|sewa\s+masuk|pemasukan)\b/i.test(
+      input
+    ) && !/\b(?:bayar|tagihan|listrik|wifi|internet|kos|kontrakan|cicilan|langganan|netflix|spotify|bpjs|iuran)\b/i.test(input);
+
+  const recurringType: 'expense' | 'income' = isIncome ? 'income' : 'expense';
+  const { matchedCategoryId, suggestedCategory } = suggestCategory(title, recurringType, categories);
+
+  return {
+    kind: 'recurring',
+    valid: amount > 0 && Boolean(title),
+    type: recurringType,
+    recurringType,
+    amount,
+    title,
+    note:
+      frequency === 'weekly'
+        ? 'Jadwal mingguan'
+        : frequency === 'yearly'
+          ? 'Jadwal tahunan'
+          : `Tiap tanggal ${dueDay || new Date().getDate()}`,
+    paymentMethod,
+    matchedWalletId: matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || ''),
+    suggestedWallet,
+    matchedCategoryId,
+    suggestedCategory,
+    dueDay: dueDay || Math.min(28, new Date().getDate()),
+    frequency,
+  };
+}
+
+function detectWishlistCommand(
+  input: string,
+  wallets: Wallet[],
+  categories: Category[],
+  forced = false
+): ParsedQuickCommand | null {
+  const hasWishlist =
+    /\b(?:wishlist|wish\s*list|rencana\s+beli|mau\s+beli|ingin\s+beli|pengen\s+beli|pingin\s+beli|pengin\s+beli|target\s+beli|daftar\s+beli)\b/i.test(
+      input
+    );
+  if (!forced && !hasWishlist) {
+    return null;
+  }
+
+  const wishlistPriority: 'high' | 'medium' | 'low' =
+    /\b(?:penting|urgent|prioritas\s+tinggi|mendesak|harus|butuh\s+cepat)\b/i.test(input)
+      ? 'high'
+      : /\b(?:santai|nanti|kapan\s*-?\s*kapan|prioritas\s+rendah|opsional)\b/i.test(input)
+        ? 'low'
+        : 'medium';
+
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    input,
+    wallets
+  );
+  const { amount, cleaned } = extractFirstAmount(cleanedText);
+
+  let title = cleanSpaces(
+    cleaned.replace(
+      /\b(?:wishlist|wish\s*list|rencana\s+beli|mau\s+beli|ingin\s+beli|pengen\s+beli|pingin\s+beli|pengin\s+beli|target\s+beli|daftar\s+beli|tambah|catat|simpan|masukin|prioritas\s+(?:tinggi|sedang|rendah)|penting|urgent|mendesak|santai|seharga|harga|sebesar|senilai|estimasi)\b/gi,
+      ' '
+    )
+  );
+  title = capitalizeFirst(title || 'Barang Rencana');
+  const { matchedCategoryId, suggestedCategory } = suggestCategory(title, 'expense', categories);
+
+  return {
+    kind: 'wishlist',
+    valid: amount > 0 && Boolean(title),
+    type: 'expense',
+    amount,
+    title,
+    note:
+      wishlistPriority === 'high'
+        ? 'Prioritas tinggi'
+        : wishlistPriority === 'low'
+          ? 'Prioritas rendah'
+          : 'Rencana belanja',
+    paymentMethod,
+    matchedWalletId: matchedWalletId || '',
+    suggestedWallet,
+    matchedCategoryId,
+    suggestedCategory,
+    wishlistPriority,
+  };
+}
+
+function detectSavingsCommand(
+  input: string,
+  wallets: Wallet[],
+  forced = false
+): ParsedQuickCommand | null {
+  const isWithdraw = /\b(?:tarik|ambil|cairkan|keluar(?:kan)?)\s+(?:dari\s+)?(?:tabungan|target\s+tabungan|celengan)\b/i.test(
+    input
+  );
+  const isDeposit = /\b(?:nabung|menabung|tabung|setor\s+(?:ke\s+)?tabungan|isi\s+tabungan|tambah\s+tabungan|masuk\s+tabungan|celengan|tabungan)\b/i.test(
+    input
+  );
+  if (!forced && !isWithdraw && !isDeposit) {
+    return null;
+  }
+  // Avoid hijacking "tarik tunai dari tabungan" if no goal phrase? Still fine if forced.
+  if (!forced && /\btarik\s+tunai\b/i.test(input) && !/\btabungan|celengan\b/i.test(input)) {
+    return null;
+  }
+
+  // Protect "dana darurat" from being stripped as e-wallet DANA
+  const protectedInput = input.replace(/\bdana\s+darurat\b/gi, '__DANA_DARURAT__');
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    protectedInput,
+    wallets
+  );
+  const restoredText = cleanedText.replace(/__DANA_DARURAT__/g, 'Dana Darurat');
+  const { amount, cleaned } = extractFirstAmount(restoredText);
+
+  let goalRaw = cleanSpaces(
+    cleaned.replace(
+      /\b(?:nabung|menabung|tabung|setor|isi|tambah|masuk|tarik|ambil|cairkan|keluarkan|keluar|tabungan|target\s+tabungan|celengan|target|untuk|buat|ke|dari|di|uang|sebesar|senilai)\b/gi,
+      ' '
+    )
+  );
+  goalRaw = capitalizeFirst(goalRaw || 'Tabungan Umum');
+
+  const savingsAction: 'deposit' | 'withdraw' = isWithdraw ? 'withdraw' : 'deposit';
+
+  return {
+    kind: 'savings',
+    valid: amount > 0 && Boolean(goalRaw),
+    type: 'transfer',
+    amount,
+    title: `${savingsAction === 'withdraw' ? 'Tarik' : 'Nabung'} ${goalRaw}`,
+    goalName: goalRaw,
+    savingsAction,
+    note: savingsAction === 'withdraw' ? `Tarik dari tabungan ${goalRaw}` : `Setor ke tabungan ${goalRaw}`,
+    paymentMethod,
+    matchedWalletId: matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || ''),
+    suggestedWallet,
+    matchedCategoryId: 'transfer',
+    suggestedCategory: { name: 'Tabungan', icon: 'coins', color: '#16A34A' },
+  };
+}
+
+function detectDebtPaymentCommand(
+  input: string,
+  wallets: Wallet[],
+  forced = false
+): ParsedQuickCommand | null {
+  const isPayDebt =
+    /\b(?:bayar|nyicil|cicil|lunasi|lunas|balikin|kembalikan|angsur|angsuran)\s+(?:hutang|utang|pinjaman|piutang)\b/i.test(
+      input
+    );
+  const isPersonPaid =
+    /\b([a-z][a-z0-9.'_-]{1,20})\s+(?:bayar|nyicil|cicil|lunasi|lunas|balikin|kembalikan)(?:\s+(?:hutang|utang|pinjaman|piutang))?\b/i.test(
+      input
+    );
+  const isReceiveReceivable =
+    /\b(?:terima|dapat)\s+(?:bayar(?:an)?|pelunasan|cicilan)\s+(?:hutang|utang|piutang)\b/i.test(
+      input
+    );
+
+  if (!forced && !isPayDebt && !isReceiveReceivable && !(isPersonPaid && /\b(?:hutang|utang|piutang|lunas|cicil|balikin|kembalikan)\b/i.test(input))) {
+    return null;
+  }
+
+  // Filter out false positive like "bayar makan" when forced
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    input,
+    wallets
+  );
+  const { amount, cleaned } = extractFirstAmount(cleanedText);
+
+  let debtKind: 'debt' | 'receivable' = 'debt';
+  if (
+    isReceiveReceivable ||
+    /\bpiutang\b/i.test(input) ||
+    (!/\b(?:bayar|nyicil|cicil|lunasi|balikin|kembalikan)\s+(?:hutang|utang|pinjaman)\b/i.test(cleaned) &&
+      /^[a-z][a-z0-9.'_-]{1,20}\s+(?:bayar|nyicil|cicil|lunasi|lunas|balikin|kembalikan)\b/i.test(
+        cleaned
+      ) &&
+      !/^(?:saya|aku|gw|gue|ku)\b/i.test(cleaned))
+  ) {
+    debtKind = 'receivable';
+  }
+
+  const personRaw = cleanSpaces(
+    cleaned.replace(
+      /\b(?:saya|aku|gw|gue|terima|dapat|bayar|bayaran|nyicil|cicil|cicilan|lunasi|pelunasan|lunas|balikin|kembalikan|angsur|angsuran|hutang|utang|pinjaman|piutang|ke|kepada|dari|untuk|buat|sama|saldo|uang|dana|sebesar|senilai)\b/gi,
+      ' '
+    )
+  );
+  const personName = cleanPersonLabel(personRaw);
+
+  return {
+    kind: 'debt_payment',
+    valid: amount > 0,
+    type: debtKind === 'receivable' ? 'income' : 'expense',
+    debtKind,
+    personName,
+    updateWallet: true,
+    amount,
+    title:
+      debtKind === 'receivable'
+        ? `Terima Piutang${personName ? ` ${personName}` : ''}`
+        : `Bayar Hutang${personName ? ` ${personName}` : ''}`,
+    note:
+      debtKind === 'receivable'
+        ? `Pembayaran piutang dari ${personName || 'pihak terkait'}`
+        : `Pembayaran hutang ke ${personName || 'pihak terkait'}`,
+    paymentMethod,
+    matchedWalletId: matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || ''),
+    suggestedWallet,
+    matchedCategoryId: '',
+    suggestedCategory:
+      debtKind === 'receivable'
+        ? { name: 'Piutang', icon: 'coins', color: '#16A34A' }
+        : { name: 'Bayar Hutang', icon: 'receipt', color: '#DC2626' },
+  };
+}
+
+function detectDebtCommand(
+  input: string,
+  wallets: Wallet[],
+  forced = false,
+  forcedDebtKind?: 'debt' | 'receivable'
+): ParsedQuickCommand | null {
+  const hasDebtWord =
+    /\b(?:hutang|utang|ngutang|berhutang|berutang|pinjam|minjem|piutang|pinjamin|pinjemin|minjemin|meminjamkan|kasih\s+pinjam|kasih\s+utang|kasih\s+hutang|dipinjam)\b/i.test(
+      input
+    );
+  if (!forced && !hasDebtWord) {
+    return null;
+  }
+
+  const dueDay = extractDueDay(input);
+  const { paymentMethod, matchedWalletId, suggestedWallet, cleanedText } = detectPaymentMethod(
+    input,
+    wallets
+  );
+  const { amount, cleaned } = extractFirstAmount(cleanedText);
+
+  // Determine debt (I owe someone -> cash IN) vs receivable (someone owes me -> cash OUT)
+  let debtKind: 'debt' | 'receivable' = forcedDebtKind || 'debt';
+  if (!forcedDebtKind) {
+    const isReceivablePhrase =
+      /\b(?:piutang|pinjamin|pinjemin|minjemin|meminjamkan|kasih\s+pinjam|kasih\s+utang|kasih\s+hutang|dipinjam)\b/i.test(
+        input
+      ) ||
+      /^(?!saya\b|aku\b|gw\b|gue\b|hutang\b|utang\b|ngutang\b|pinjam\b|minjem\b)[a-z][a-z0-9.'_-]{1,20}\s+(?:hutang|utang|ngutang|pinjam|minjem)\b/i.test(
+        cleaned
+      );
+    const isExplicitMyDebt =
+      /\b(?:hutang|utang|ngutang|pinjam|minjem)\b.*\b(?:dari|sama|ke)\b/i.test(cleaned) ||
+      /^(?:saya|aku|gw|gue)\s+(?:hutang|utang|ngutang|pinjam|minjem)\b/i.test(cleaned);
+
+    if (isReceivablePhrase && !/\b(?:hutang|utang|pinjam)\s+dari\b/i.test(cleaned)) {
+      debtKind = 'receivable';
+    } else if (isExplicitMyDebt) {
+      debtKind = 'debt';
+    }
+  }
+
+  // Extract person name: look first after "dari / ke / sama / kepada", else strip keywords
+  let personName = '';
+  const prepMatch = cleaned.match(/\b(?:dari|sama|kepada|ke|oleh|untuk|buat)\s+([a-z][a-z0-9.'_-]*(?:\s+[a-z][a-z0-9.'_-]*)?)/i);
+  if (prepMatch) {
+    personName = cleanPersonLabel(prepMatch[1]);
+  }
+  if (!personName) {
+    let baseForPerson = cleaned;
+    if (paymentMethod) {
+      baseForPerson = baseForPerson.replace(new RegExp(`\\b${paymentMethod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'), ' ');
+    }
+    const stripped = cleanSpaces(
+      baseForPerson.replace(
+        /\b(?:saya|aku|gw|gue|kasih|meminjamkan|pinjamin|pinjemin|minjemin|dipinjam|hutang|utang|ngutang|berhutang|berutang|pinjam|minjem|piutang|pinjaman|saldo|uang|dana|dari|ke|kepada|sama|oleh|untuk|buat|sebesar|senilai|catatan|note)\b/gi,
+        ' '
+      )
+    );
+    personName = cleanPersonLabel(stripped);
+  }
+
+  const labelKind = debtKind === 'receivable' ? 'Piutang' : 'Hutang';
+
+  return {
+    kind: 'debt',
+    valid: amount > 0,
+    type: debtKind === 'receivable' ? 'expense' : 'income',
+    debtKind,
+    personName,
+    updateWallet: true,
+    dueDay,
+    amount,
+    title: personName ? `${labelKind} ${debtKind === 'receivable' ? 'ke' : 'dari'} ${personName}` : `${labelKind} Baru`,
+    note:
+      debtKind === 'receivable'
+        ? `Piutang ${personName || 'pihak terkait'}${paymentMethod ? ` via ${paymentMethod}` : ''}`
+        : `Hutang ${personName || 'pihak terkait'}${paymentMethod ? ` (${paymentMethod})` : ''}`,
+    paymentMethod,
+    matchedWalletId: matchedWalletId || (suggestedWallet ? '' : wallets[0]?.id || ''),
+    suggestedWallet,
+    matchedCategoryId: '',
+    suggestedCategory:
+      debtKind === 'receivable'
+        ? { name: 'Piutang', icon: 'coins', color: '#F59E0B' }
+        : { name: 'Hutang', icon: 'coins', color: '#8B5CF6' },
+  };
+}
+
 /**
  * Local rule-based Indonesian command parser (100% offline, zero AI / API key).
- * Examples:
- * - "minum kopi 5000 bersama ridwan" -> expense, 5000, title: "Minum kopi", note: "bersama ridwan"
- * - "andi beli kopi 10000 pakai qr" -> expense, 10000, title: "Andi beli kopi", paymentMethod: "QRIS", note: ""
- * - "terima gaji 5jt bulan desember" -> income, 5000000, title: "Terima gaji", note: "bulan desember"
- * - "memindahkan dana dari seabank ke tunai 100.000" -> transfer, 100000, from: SeaBank, to: Tunai
+ * Supports: transaction, transfer, initial_balance, debt, receivable, debt_payment,
+ * savings, wishlist, recurring, and budget.
  */
 export function parseQuickCommand(
   rawInput: string,
   wallets: Wallet[],
   categories: Category[],
-  forcedType?: TransactionType
+  forcedType?: TransactionType,
+  forcedKind?: QuickCommandKind
 ): ParsedQuickCommand {
   const input = cleanSpaces(rawInput);
   if (!input) {
@@ -941,11 +1385,50 @@ export function parseQuickCommand(
     };
   }
 
+  // Explicit kind override from preview dropdown
+  if (forcedKind && forcedKind !== 'transaction') {
+    if (forcedKind === 'budget') return detectBudgetCommand(input, wallets, categories, true)!;
+    if (forcedKind === 'recurring') return detectRecurringCommand(input, wallets, categories, true)!;
+    if (forcedKind === 'wishlist') return detectWishlistCommand(input, wallets, categories, true)!;
+    if (forcedKind === 'savings') return detectSavingsCommand(input, wallets, true)!;
+    if (forcedKind === 'debt_payment') return detectDebtPaymentCommand(input, wallets, true)!;
+    if (forcedKind === 'debt') {
+      return detectDebtCommand(
+        input,
+        wallets,
+        true,
+        forcedType === 'expense' ? 'receivable' : 'debt'
+      )!;
+    }
+  }
+
+  // -1. Multi-menu smart routing (when no forcedKind="transaction" and no forcedType)
+  if (!forcedKind && !forcedType) {
+    const budgetParsed = detectBudgetCommand(input, wallets, categories);
+    if (budgetParsed) return budgetParsed;
+
+    const wishlistParsed = detectWishlistCommand(input, wallets, categories);
+    if (wishlistParsed) return wishlistParsed;
+
+    const savingsParsed = detectSavingsCommand(input, wallets);
+    if (savingsParsed) return savingsParsed;
+
+    const debtPaymentParsed = detectDebtPaymentCommand(input, wallets);
+    if (debtPaymentParsed) return debtPaymentParsed;
+
+    const debtParsed = detectDebtCommand(input, wallets);
+    if (debtParsed) return debtParsed;
+
+    const recurringParsed = detectRecurringCommand(input, wallets, categories);
+    if (recurringParsed) return recurringParsed;
+  }
+
   // 0. Check for "saldo awal <dompet> <nominal>" or "saldo <dompet> <nominal>" shortcut
   const saldoAwalMatch = input.match(/^(?:(?:atur|set)\s+)?saldo\s+(?:awal\s+)?(.+)$/i);
   if (
     saldoAwalMatch &&
-    !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar|pindah|memindahkan|pindahkan|mutasi|geser)\b/i.test(
+    forcedKind !== 'transaction' &&
+    !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar|pindah|memindahkan|pindahkan|mutasi|geser|hutang|utang|piutang|pinjam|nabung|tabung)\b/i.test(
       saldoAwalMatch[1]
     ) &&
     !/\bdari\s+.+?\s+ke\b/i.test(saldoAwalMatch[1])

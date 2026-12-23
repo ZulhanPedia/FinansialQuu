@@ -701,31 +701,81 @@ fs.writeFileSync(widgetProviderPath, widgetProviderJava, 'utf8');
 const quickActivityJava = `package com.zulhanpedia.finansialquu;
 
 import android.app.Activity;
+import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
 import android.widget.Toast;
+import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class QuickEntryWidgetActivity extends Activity {
     private EditText inputField;
+    private LinearLayout smartPanel;
+    private LinearLayout debtTypeRow;
+    private LinearLayout savingsTypeRow;
+    private Button btnDebt;
+    private Button btnReceivable;
+    private Button btnPayDebt;
+    private Button btnReceiveDebt;
+    private Button btnSaveDeposit;
+    private Button btnSaveWithdraw;
+    private TextView labelName;
+    private EditText nameField;
+    private Spinner walletSpinner;
+    private CheckBox updateWalletCheck;
+    private Button dateBtn;
+
+    private final List<String> walletIds = new ArrayList<>();
+    private final List<String> walletNames = new ArrayList<>();
+
+    private String detectedMode = "normal"; // "normal", "debt", "debt_payment", "savings"
+    private String selectedDebtKind = "debt"; // "debt" or "receivable"
+    private String selectedSavingsAction = "deposit"; // "deposit" or "withdraw"
+    private String selectedDateIso = "";
+    private String todayIso = "";
+
+    private boolean userTouchedMode = false;
+    private boolean userTouchedName = false;
+    private boolean userTouchedWallet = false;
+    private boolean userTouchedUpdateCheck = false;
+    private boolean isProgrammaticUpdate = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.fq_quick_overlay);
+
+        SimpleDateFormat localFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        todayIso = localFmt.format(new Date());
+        selectedDateIso = todayIso;
 
         View backdrop = findViewById(R.id.fq_overlay_backdrop);
         View card = findViewById(R.id.fq_overlay_card);
@@ -733,12 +783,98 @@ public class QuickEntryWidgetActivity extends Activity {
         Button saveBtn = findViewById(R.id.fq_overlay_save);
         ImageButton closeBtn = findViewById(R.id.fq_overlay_close);
 
+        smartPanel = findViewById(R.id.fq_overlay_smart_panel);
+        debtTypeRow = findViewById(R.id.fq_overlay_debt_types);
+        savingsTypeRow = findViewById(R.id.fq_overlay_savings_types);
+        btnDebt = findViewById(R.id.fq_btn_debt);
+        btnReceivable = findViewById(R.id.fq_btn_receivable);
+        btnPayDebt = findViewById(R.id.fq_btn_pay_debt);
+        btnReceiveDebt = findViewById(R.id.fq_btn_receive_debt);
+        btnSaveDeposit = findViewById(R.id.fq_btn_save_deposit);
+        btnSaveWithdraw = findViewById(R.id.fq_btn_save_withdraw);
+        labelName = findViewById(R.id.fq_overlay_name_label);
+        nameField = findViewById(R.id.fq_overlay_name_input);
+        walletSpinner = findViewById(R.id.fq_overlay_wallet_spinner);
+        updateWalletCheck = findViewById(R.id.fq_overlay_update_wallet);
+        dateBtn = findViewById(R.id.fq_overlay_date_btn);
+
+        loadWalletsFromSnapshot();
+        refreshDateButtonText();
+        updateToggleStyles();
+
         backdrop.setOnClickListener(v -> finishOverlay());
         card.setOnClickListener(v -> {
-            // Konsumsi ketukan agar tidak menutup bar melayang
+            // Konsumsi ketukan agar tidak menutup kartu melayang
         });
         closeBtn.setOnClickListener(v -> finishOverlay());
         saveBtn.setOnClickListener(v -> saveQuickText());
+
+        btnDebt.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "debt";
+            selectedDebtKind = "debt";
+            updateToggleStyles();
+        });
+        btnReceivable.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "debt";
+            selectedDebtKind = "receivable";
+            updateToggleStyles();
+        });
+        btnPayDebt.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "debt_payment";
+            selectedDebtKind = "debt";
+            updateToggleStyles();
+        });
+        btnReceiveDebt.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "debt_payment";
+            selectedDebtKind = "receivable";
+            updateToggleStyles();
+        });
+        btnSaveDeposit.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "savings";
+            selectedSavingsAction = "deposit";
+            updateToggleStyles();
+        });
+        btnSaveWithdraw.setOnClickListener(v -> {
+            userTouchedMode = true;
+            detectedMode = "savings";
+            selectedSavingsAction = "withdraw";
+            updateToggleStyles();
+        });
+
+        nameField.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!isProgrammaticUpdate) userTouchedName = true;
+            }
+        });
+
+        walletSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!isProgrammaticUpdate) userTouchedWallet = true;
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        updateWalletCheck.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (!isProgrammaticUpdate) userTouchedUpdateCheck = true;
+        });
+
+        dateBtn.setOnClickListener(v -> openDatePicker());
+
+        inputField.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                analyzeLiveInput(s != null ? s.toString() : "");
+            }
+        });
 
         inputField.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE
@@ -759,6 +895,211 @@ public class QuickEntryWidgetActivity extends Activity {
         }, 120);
     }
 
+    private void loadWalletsFromSnapshot() {
+        walletIds.clear();
+        walletNames.clear();
+        try {
+            SharedPreferences prefs = getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+            String rawSnap = prefs.getString(FinansialQuuWidgetProvider.KEY_SNAPSHOT, "");
+            if (rawSnap != null && !rawSnap.isEmpty()) {
+                JSONObject snap = new JSONObject(rawSnap);
+                JSONArray wArr = snap.optJSONArray("wallets");
+                if (wArr != null) {
+                    for (int i = 0; i < wArr.length(); i++) {
+                        JSONObject w = wArr.optJSONObject(i);
+                        if (w == null) continue;
+                        String id = w.optString("id", "").trim();
+                        String name = w.optString("name", "").trim();
+                        if (!name.isEmpty()) {
+                            walletIds.add(id);
+                            walletNames.add(name);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (walletNames.isEmpty()) {
+            walletIds.add("");
+            walletNames.add("Tunai (Default)");
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+            this,
+            android.R.layout.simple_spinner_item,
+            walletNames
+        );
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        walletSpinner.setAdapter(adapter);
+    }
+
+    private void openDatePicker() {
+        Calendar cal = Calendar.getInstance();
+        try {
+            String[] parts = selectedDateIso.split("-");
+            if (parts.length == 3) {
+                cal.set(Calendar.YEAR, Integer.parseInt(parts[0]));
+                cal.set(Calendar.MONTH, Integer.parseInt(parts[1]) - 1);
+                cal.set(Calendar.DAY_OF_MONTH, Integer.parseInt(parts[2]));
+            }
+        } catch (Exception ignored) {
+        }
+        DatePickerDialog dlg = new DatePickerDialog(
+            this,
+            (view, year, month, dayOfMonth) -> {
+                selectedDateIso = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth);
+                refreshDateButtonText();
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        );
+        dlg.show();
+    }
+
+    private void refreshDateButtonText() {
+        if (selectedDateIso.equals(todayIso)) {
+            dateBtn.setText("Tgl: Hari ini");
+        } else {
+            dateBtn.setText("Tgl: " + selectedDateIso);
+        }
+    }
+
+    private void styleChip(Button btn, boolean active) {
+        btn.setBackgroundResource(active ? R.drawable.fq_widget_chip_active : R.drawable.fq_widget_input_bg);
+        int textColor = active
+            ? Color.WHITE
+            : ContextCompat.getColor(this, R.color.fq_widget_text_primary);
+        btn.setTextColor(textColor);
+    }
+
+    private void updateToggleStyles() {
+        if ("normal".equals(detectedMode)) {
+            smartPanel.setVisibility(View.GONE);
+            return;
+        }
+        smartPanel.setVisibility(View.VISIBLE);
+        boolean isSavings = "savings".equals(detectedMode);
+        debtTypeRow.setVisibility(isSavings ? View.GONE : View.VISIBLE);
+        savingsTypeRow.setVisibility(isSavings ? View.VISIBLE : View.GONE);
+        updateWalletCheck.setVisibility(isSavings ? View.GONE : View.VISIBLE);
+        labelName.setText(isSavings ? "Target:" : "Nama:");
+        nameField.setHint(isSavings ? "Misal: Laptop" : "Misal: Udin");
+
+        styleChip(btnDebt, "debt".equals(detectedMode) && "debt".equals(selectedDebtKind));
+        styleChip(btnReceivable, "debt".equals(detectedMode) && "receivable".equals(selectedDebtKind));
+        styleChip(btnPayDebt, "debt_payment".equals(detectedMode) && "debt".equals(selectedDebtKind));
+        styleChip(btnReceiveDebt, "debt_payment".equals(detectedMode) && "receivable".equals(selectedDebtKind));
+        styleChip(btnSaveDeposit, isSavings && "deposit".equals(selectedSavingsAction));
+        styleChip(btnSaveWithdraw, isSavings && "withdraw".equals(selectedSavingsAction));
+    }
+
+    private int findMatchingWalletIndex(String lowerInput) {
+        for (int i = 0; i < walletNames.size(); i++) {
+            String wLower = walletNames.get(i).toLowerCase(Locale.ROOT).trim();
+            if (wLower.length() < 2) continue;
+            String cleanName = wLower.replace(" (default)", "");
+            if (cleanName.length() >= 2 && Pattern.compile("\\\\b" + Pattern.quote(cleanName) + "\\\\b").matcher(lowerInput).find()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String stripWalletAndNumbers(String text) {
+        String s = text;
+        for (String w : walletNames) {
+            String cleanName = w.replace(" (Default)", "").trim();
+            if (cleanName.length() >= 2) {
+                s = s.replaceAll("(?i)\\\\b" + Pattern.quote(cleanName) + "\\\\b", " ");
+            }
+        }
+        s = s.replaceAll("(?i)\\\\b(?:rp\\\\.?\\\\s*)?\\\\d+(?:[.,]\\\\d+)*\\\\s*(?:rb|ribu|k|jt|juta|m)?\\\\b", " ");
+        return s.replaceAll("\\\\s+", " ").trim();
+    }
+
+    private String titleCase(String raw) {
+        String clean = raw.replaceAll("\\\\s+", " ").trim();
+        if (clean.isEmpty()) return "";
+        String[] parts = clean.split(" ");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(parts.length, 3); i++) {
+            String p = parts[i];
+            if (p.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(p.charAt(0)));
+            if (p.length() > 1) sb.append(p.substring(1).toLowerCase(Locale.ROOT));
+        }
+        return sb.toString();
+    }
+
+    private void analyzeLiveInput(String raw) {
+        String lower = raw.toLowerCase(Locale.ROOT).trim();
+        if (lower.isEmpty()) {
+            detectedMode = "normal";
+            userTouchedMode = false;
+            userTouchedName = false;
+            userTouchedWallet = false;
+            userTouchedUpdateCheck = false;
+            updateToggleStyles();
+            return;
+        }
+
+        boolean hasSavings = Pattern.compile("\\\\b(?:nabung|menabung|tabung|tabungan|celengan)\\\\b").matcher(lower).find();
+        boolean hasDebtPay = Pattern.compile("\\\\b(?:bayar|nyicil|cicil|lunasi|lunas|balikin|kembalikan)\\\\s+(?:hutang|utang|pinjaman|piutang)\\\\b").matcher(lower).find()
+            || Pattern.compile("\\\\b(?:terima|dapat)\\\\s+(?:bayar|pelunasan|cicilan)\\\\s+(?:hutang|utang|piutang)\\\\b").matcher(lower).find();
+        boolean hasDebt = Pattern.compile("\\\\b(?:hutang|utang|ngutang|berhutang|berutang|pinjam|minjem|piutang|pinjamin|pinjemin|minjemin)\\\\b").matcher(lower).find();
+
+        if (!userTouchedMode) {
+            if (hasSavings) {
+                detectedMode = "savings";
+                boolean isWithdraw = Pattern.compile("\\\\b(?:tarik|ambil|cairkan)\\\\s+(?:dari\\\\s+)?(?:tabungan|celengan)\\\\b").matcher(lower).find();
+                selectedSavingsAction = isWithdraw ? "withdraw" : "deposit";
+            } else if (hasDebtPay) {
+                detectedMode = "debt_payment";
+                selectedDebtKind = lower.contains("piutang") || lower.contains("terima") ? "receivable" : "debt";
+            } else if (hasDebt) {
+                detectedMode = "debt";
+                boolean isReceivable = Pattern.compile("\\\\b(?:piutang|pinjamin|pinjemin|minjemin|dipinjam)\\\\b").matcher(lower).find();
+                selectedDebtKind = isReceivable ? "receivable" : "debt";
+            } else {
+                detectedMode = "normal";
+            }
+        }
+
+        if (!"normal".equals(detectedMode)) {
+            isProgrammaticUpdate = true;
+            if (!userTouchedWallet) {
+                int wIdx = findMatchingWalletIndex(lower);
+                if (wIdx >= 0) walletSpinner.setSelection(wIdx);
+            }
+            if (!userTouchedUpdateCheck && !"savings".equals(detectedMode)) {
+                boolean explicitOff = Pattern.compile("\\\\b(?:tanpa\\\\s+saldo|catat\\\\s+saja|hanya\\\\s+catat|no\\\\s+saldo)\\\\b").matcher(lower).find();
+                boolean explicitOn = Pattern.compile("\\\\b(?:tambah\\\\s+saldo|potong\\\\s+saldo|ubah\\\\s+saldo|masuk\\\\s+saldo|keluar\\\\s+saldo|hutang\\\\s+saldo|utang\\\\s+saldo|piutang\\\\s+saldo|pinjam\\\\s+saldo)\\\\b").matcher(lower).find();
+                updateWalletCheck.setChecked(!explicitOff && explicitOn);
+            }
+            if (!userTouchedName) {
+                String base = stripWalletAndNumbers(raw);
+                if ("savings".equals(detectedMode)) {
+                    String goal = base.replaceAll("(?i)\\\\b(?:nabung|menabung|tabung|setor|isi|tambah|masuk|tarik|ambil|cairkan|tabungan|celengan|target|untuk|buat|ke|dari|di|uang|sebesar|senilai)\\\\b", " ");
+                    nameField.setText(titleCase(goal));
+                } else {
+                    String person = "";
+                    Matcher prep = Pattern.compile("(?i)\\\\b(?:dari|sama|kepada|ke|oleh|untuk|buat)\\\\s+([a-z][a-z0-9.'_-]*(?:\\\\s+[a-z][a-z0-9.'_-]*)?)").matcher(base);
+                    if (prep.find()) {
+                        person = prep.group(1);
+                    } else {
+                        person = base.replaceAll("(?i)\\\\b(?:saya|aku|gw|gue|bayar|cicil|nyicil|lunas|lunasi|balikin|kembalikan|terima|dapat|hutang|utang|ngutang|berhutang|pinjam|minjem|piutang|pinjaman|pinjamin|pinjemin|saldo|uang|dana|tanpa|catat|saja|hanya|tambah|potong|ubah|masuk|keluar|kemarin|ke|dari|sama|pakai|via|lewat|sebesar|senilai)\\\\b", " ");
+                    }
+                    person = person.replaceAll("(?i)\\\\b(?:saldo|uang|dana|tanpa|catat|saja|hanya|tambah|potong|ubah|masuk|keluar|kemarin|pakai|via|lewat)\\\\b", " ");
+                    nameField.setText(titleCase(person));
+                }
+            }
+            isProgrammaticUpdate = false;
+        }
+
+        updateToggleStyles();
+    }
+
     private void saveQuickText() {
         String text = inputField.getText() != null ? inputField.getText().toString().trim() : "";
         if (text.isEmpty()) {
@@ -774,9 +1115,32 @@ public class QuickEntryWidgetActivity extends Activity {
             JSONObject entry = new JSONObject();
             entry.put("id", "wq_" + UUID.randomUUID().toString().substring(0, 8));
             entry.put("text", text);
-            java.text.SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            isoFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
             entry.put("createdAt", isoFmt.format(new Date()));
+
+            if (!"normal".equals(detectedMode)) {
+                JSONObject ov = new JSONObject();
+                ov.put("kind", detectedMode);
+                if (!selectedDateIso.isEmpty()) {
+                    ov.put("date", selectedDateIso);
+                }
+                int pos = walletSpinner.getSelectedItemPosition();
+                if (pos >= 0 && pos < walletIds.size() && !walletIds.get(pos).isEmpty()) {
+                    ov.put("walletId", walletIds.get(pos));
+                }
+                String nameVal = nameField.getText() != null ? nameField.getText().toString().trim() : "";
+                if ("savings".equals(detectedMode)) {
+                    ov.put("savingsAction", selectedSavingsAction);
+                    if (!nameVal.isEmpty()) ov.put("goalName", nameVal);
+                } else {
+                    ov.put("debtKind", selectedDebtKind);
+                    ov.put("updateWallet", updateWalletCheck.isChecked());
+                    if (!nameVal.isEmpty()) ov.put("personName", nameVal);
+                }
+                entry.put("overrides", ov);
+            }
+
             arr.put(entry);
 
             prefs.edit().putString(FinansialQuuWidgetProvider.KEY_PENDING, arr.toString()).apply();
@@ -1173,6 +1537,18 @@ fs.writeFileSync(
 );
 
 fs.writeFileSync(
+  path.join(drawableDir, 'fq_widget_chip_active.xml'),
+  [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">',
+    '    <solid android:color="@color/fq_widget_accent" />',
+    '    <corners android:radius="10dp" />',
+    '</shape>',
+  ].join('\n') + '\n',
+  'utf8'
+);
+
+fs.writeFileSync(
   path.join(drawableDir, 'fq_widget_ic_bolt.xml'),
   [
     '<?xml version="1.0" encoding="utf-8"?>',
@@ -1379,53 +1755,144 @@ fs.writeFileSync(
     '                android:src="@drawable/fq_widget_ic_close"',
     '                android:contentDescription="Tutup" />',
     '        </LinearLayout>',
-    '        <TextView',
-    '            android:layout_width="match_parent"',
-    '            android:layout_height="wrap_content"',
-    '            android:layout_marginTop="4dp"',
-    '            android:text="Bisa transaksi, utang/piutang, tabungan, wishlist, rutin &amp; budget"',
-    '            android:textSize="11sp"',
-    '            android:textColor="@color/fq_widget_text_secondary" />',
-    '        <LinearLayout',
-    '            android:layout_width="match_parent"',
-    '            android:layout_height="wrap_content"',
-    '            android:layout_marginTop="10dp"',
-    '            android:gravity="center_vertical"',
-    '            android:orientation="horizontal">',
-    '            <EditText',
-    '                android:id="@+id/fq_overlay_input"',
-    '                android:layout_width="0dp"',
-    '                android:layout_height="44dp"',
-    '                android:layout_weight="1"',
-    '                android:paddingLeft="12dp"',
-    '                android:paddingRight="12dp"',
-    '                android:hint="kopi 5rb / hutang 10k dari fais / nabung 50k laptop"',
-    '                android:textColor="@color/fq_widget_text_primary"',
-    '                android:textColorHint="@color/fq_widget_text_secondary"',
-    '                android:textSize="13sp"',
-    '                android:singleLine="true"',
-    '                android:imeOptions="actionDone"',
-    '                android:inputType="textCapSentences"',
-    '                android:background="@drawable/fq_widget_input_bg" />',
-    '            <Button',
-    '                android:id="@+id/fq_overlay_save"',
-    '                android:layout_width="wrap_content"',
-    '                android:layout_height="44dp"',
-    '                android:layout_marginStart="8dp"',
-    '                android:paddingLeft="16dp"',
-    '                android:paddingRight="16dp"',
-    '                android:text="Simpan"',
-    '                android:textAllCaps="false"',
-    '                android:textSize="13sp"',
-    '                android:textStyle="bold"',
-    '                android:textColor="#FFFFFF"',
-    '                android:background="@drawable/fq_widget_save_btn" />',
-    '        </LinearLayout>',
-    '    </LinearLayout>',
-    '</FrameLayout>',
-  ].join('\n') + '\n',
-  'utf8'
-);
+        '        <TextView',
+        '            android:layout_width="match_parent"',
+        '            android:layout_height="wrap_content"',
+        '            android:layout_marginTop="4dp"',
+        '            android:text="Pintas: hutang 50k ke udin (catat saja) / hutang saldo 40k seabank ke udin"',
+        '            android:textSize="11sp"',
+        '            android:textColor="@color/fq_widget_text_secondary" />',
+        '        <LinearLayout',
+        '            android:layout_width="match_parent"',
+        '            android:layout_height="wrap_content"',
+        '            android:layout_marginTop="10dp"',
+        '            android:gravity="center_vertical"',
+        '            android:orientation="horizontal">',
+        '            <EditText',
+        '                android:id="@+id/fq_overlay_input"',
+        '                android:layout_width="0dp"',
+        '                android:layout_height="44dp"',
+        '                android:layout_weight="1"',
+        '                android:paddingLeft="12dp"',
+        '                android:paddingRight="12dp"',
+        '                android:hint="kopi 5rb / hutang 50k ke udin / nabung 50k laptop"',
+        '                android:textColor="@color/fq_widget_text_primary"',
+        '                android:textColorHint="@color/fq_widget_text_secondary"',
+        '                android:textSize="13sp"',
+        '                android:singleLine="true"',
+        '                android:imeOptions="actionDone"',
+        '                android:inputType="textCapSentences"',
+        '                android:background="@drawable/fq_widget_input_bg" />',
+        '            <Button',
+        '                android:id="@+id/fq_overlay_save"',
+        '                android:layout_width="wrap_content"',
+        '                android:layout_height="44dp"',
+        '                android:layout_marginStart="8dp"',
+        '                android:paddingLeft="16dp"',
+        '                android:paddingRight="16dp"',
+        '                android:text="Simpan"',
+        '                android:textAllCaps="false"',
+        '                android:textSize="13sp"',
+        '                android:textStyle="bold"',
+        '                android:textColor="#FFFFFF"',
+        '                android:background="@drawable/fq_widget_save_btn" />',
+        '        </LinearLayout>',
+        '        <LinearLayout',
+        '            android:id="@+id/fq_overlay_smart_panel"',
+        '            android:layout_width="match_parent"',
+        '            android:layout_height="wrap_content"',
+        '            android:layout_marginTop="10dp"',
+        '            android:orientation="vertical"',
+        '            android:padding="10dp"',
+        '            android:background="@drawable/fq_widget_input_bg"',
+        '            android:visibility="gone">',
+        '            <LinearLayout',
+        '                android:id="@+id/fq_overlay_debt_types"',
+        '                android:layout_width="match_parent"',
+        '                android:layout_height="wrap_content"',
+        '                android:orientation="horizontal">',
+        '                <Button android:id="@+id/fq_btn_debt" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:text="Utang" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '                <Button android:id="@+id/fq_btn_receivable" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:layout_marginStart="5dp" android:text="Piutang" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '                <Button android:id="@+id/fq_btn_pay_debt" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:layout_marginStart="5dp" android:text="Bayar" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '                <Button android:id="@+id/fq_btn_receive_debt" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:layout_marginStart="5dp" android:text="Terima" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '            </LinearLayout>',
+        '            <LinearLayout',
+        '                android:id="@+id/fq_overlay_savings_types"',
+        '                android:layout_width="match_parent"',
+        '                android:layout_height="wrap_content"',
+        '                android:orientation="horizontal"',
+        '                android:visibility="gone">',
+        '                <Button android:id="@+id/fq_btn_save_deposit" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:text="Setor Tabungan" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '                <Button android:id="@+id/fq_btn_save_withdraw" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:layout_marginStart="6dp" android:text="Tarik Tabungan" android:textAllCaps="false" android:textSize="11sp" android:textStyle="bold" android:padding="0dp" />',
+        '            </LinearLayout>',
+        '            <LinearLayout',
+        '                android:layout_width="match_parent"',
+        '                android:layout_height="wrap_content"',
+        '                android:layout_marginTop="8dp"',
+        '                android:gravity="center_vertical"',
+        '                android:orientation="horizontal">',
+        '                <TextView',
+        '                    android:id="@+id/fq_overlay_name_label"',
+        '                    android:layout_width="wrap_content"',
+        '                    android:layout_height="wrap_content"',
+        '                    android:text="Nama:"',
+        '                    android:textSize="11sp"',
+        '                    android:textStyle="bold"',
+        '                    android:textColor="@color/fq_widget_text_secondary" />',
+        '                <EditText',
+        '                    android:id="@+id/fq_overlay_name_input"',
+        '                    android:layout_width="0dp"',
+        '                    android:layout_height="34dp"',
+        '                    android:layout_weight="1"',
+        '                    android:layout_marginStart="6dp"',
+        '                    android:paddingLeft="8dp"',
+        '                    android:paddingRight="8dp"',
+        '                    android:hint="Misal: Udin"',
+        '                    android:singleLine="true"',
+        '                    android:textSize="12sp"',
+        '                    android:textColor="@color/fq_widget_text_primary"',
+        '                    android:textColorHint="@color/fq_widget_text_secondary"',
+        '                    android:background="@drawable/fq_widget_bg" />',
+        '                <Spinner',
+        '                    android:id="@+id/fq_overlay_wallet_spinner"',
+        '                    android:layout_width="116dp"',
+        '                    android:layout_height="34dp"',
+        '                    android:layout_marginStart="6dp"',
+        '                    android:background="@drawable/fq_widget_bg" />',
+        '            </LinearLayout>',
+        '            <LinearLayout',
+        '                android:layout_width="match_parent"',
+        '                android:layout_height="wrap_content"',
+        '                android:layout_marginTop="8dp"',
+        '                android:gravity="center_vertical"',
+        '                android:orientation="horizontal">',
+        '                <CheckBox',
+        '                    android:id="@+id/fq_overlay_update_wallet"',
+        '                    android:layout_width="0dp"',
+        '                    android:layout_height="wrap_content"',
+        '                    android:layout_weight="1"',
+        '                    android:checked="false"',
+        '                    android:text="Ubah saldo dompet"',
+        '                    android:textSize="11sp"',
+        '                    android:textColor="@color/fq_widget_text_primary" />',
+        '                <Button',
+        '                    android:id="@+id/fq_overlay_date_btn"',
+        '                    android:layout_width="wrap_content"',
+        '                    android:layout_height="32dp"',
+        '                    android:paddingLeft="10dp"',
+        '                    android:paddingRight="10dp"',
+        '                    android:text="Tgl: Hari ini"',
+        '                    android:textAllCaps="false"',
+        '                    android:textSize="11sp"',
+        '                    android:textColor="@color/fq_widget_text_primary"',
+        '                    android:background="@drawable/fq_widget_bg" />',
+        '            </LinearLayout>',
+        '        </LinearLayout>',
+        '    </LinearLayout>',
+        '</FrameLayout>',
+      ].join('\n') + '\n',
+      'utf8'
+    );
 
 fs.writeFileSync(
   path.join(xmlDir, 'fq_widget_info.xml'),

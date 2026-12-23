@@ -30,7 +30,13 @@ import {
   TransactionType,
   Wallet,
 } from '../types/finance';
-import { computeWalletBalance, formatIDR, formatShortDate, getCycleRange } from '../utils/format';
+import {
+  computeWalletBalance,
+  formatIDR,
+  formatShortDate,
+  getCycleRange,
+  toISODate,
+} from '../utils/format';
 import { CategoryIcon } from './CategoryIcon';
 import { DonutChart, DonutSlice } from './Charts';
 
@@ -56,6 +62,7 @@ interface DashboardViewProps {
       personName?: string;
       goalName?: string;
       updateWallet?: boolean;
+      entryDate?: string;
     }
   ) => void;
   onEditTransaction: (tx: Transaction) => void;
@@ -88,7 +95,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedToWalletId, setSelectedToWalletId] = useState<string>('');
   const [personNameOverride, setPersonNameOverride] = useState<string>('');
   const [goalNameOverride, setGoalNameOverride] = useState<string>('');
-  const [debtUpdateWallet, setDebtUpdateWallet] = useState<boolean>(true);
+  const [debtUpdateWallet, setDebtUpdateWallet] = useState<boolean>(false);
+  const [debtDateOverride, setDebtDateOverride] = useState<string>(() => toISODate(new Date()));
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
   const [aiParsedOverride, setAiParsedOverride] = useState<{
     input: string;
@@ -134,9 +142,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   useEffect(() => {
     if (parsedCommand.kind === 'debt' || parsedCommand.kind === 'debt_payment') {
-      setDebtUpdateWallet(parsedCommand.updateWallet !== false);
+      setDebtUpdateWallet(Boolean(parsedCommand.updateWallet));
     }
   }, [parsedCommand.kind, parsedCommand.updateWallet]);
+
+  useEffect(() => {
+    if (parsedCommand.kind === 'debt' || parsedCommand.kind === 'debt_payment') {
+      setDebtDateOverride(parsedCommand.entryDate || toISODate(new Date()));
+    }
+  }, [parsedCommand.kind, parsedCommand.entryDate]);
 
   // Keep selected wallet synced with parser's smart match unless user manually picked one
   useEffect(() => {
@@ -216,6 +230,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       personName: personNameOverride.trim() || undefined,
       goalName: goalNameOverride.trim() || undefined,
       updateWallet: debtUpdateWallet,
+      entryDate:
+        parsedCommand.kind === 'debt' || parsedCommand.kind === 'debt_payment'
+          ? debtDateOverride || toISODate(new Date())
+          : undefined,
     });
     const summaryMsg =
       parsedCommand.kind === 'initial_balance'
@@ -241,7 +259,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setForcedKind(undefined);
     setPersonNameOverride('');
     setGoalNameOverride('');
-    setDebtUpdateWallet(true);
+    setDebtUpdateWallet(false);
+    setDebtDateOverride(toISODate(new Date()));
     setAiParsedOverride(null);
     setAiError(null);
     quickInputRef.current?.blur();
@@ -619,14 +638,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <label className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                    <label className="flex items-center gap-1.5 flex-1 min-w-[130px]">
                       <span className="text-[11px] text-zinc-500 whitespace-nowrap">Nama:</span>
                       <input
                         type="text"
                         value={personNameOverride}
                         onChange={(e) => setPersonNameOverride(e.target.value)}
-                        placeholder="Misal: Fais"
+                        placeholder="Misal: Udin"
                         className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-500">Tanggal:</span>
+                      <input
+                        type="date"
+                        value={debtDateOverride}
+                        onChange={(e) => setDebtDateOverride(e.target.value || toISODate(new Date()))}
+                        aria-label="Tanggal hutang atau piutang"
+                        className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-100"
                       />
                     </label>
                     <label className="flex items-center gap-1.5">
@@ -658,6 +687,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     />
                     Sekalian ubah saldo dompet ({parsedCommand.type === 'income' ? '+' : '-'}
                     {formatIDR(parsedCommand.amount)})
+                    <span className="text-[10px] text-zinc-400">
+                      · Pintas: &ldquo;hutang saldo 40k seabank ke udin&rdquo;
+                    </span>
                   </label>
                 </div>
               ) : parsedCommand.kind === 'savings' ? (

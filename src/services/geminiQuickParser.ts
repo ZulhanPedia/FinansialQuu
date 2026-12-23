@@ -235,7 +235,10 @@ function normalizeGeminiPayload(
         ? (d.personName || '').trim() || localFallback.personName || ''
         : undefined,
     updateWallet:
-      resolvedKind === 'debt' || resolvedKind === 'debt_payment' ? true : undefined,
+      resolvedKind === 'debt' || resolvedKind === 'debt_payment'
+        ? Boolean(localFallback.updateWallet)
+        : undefined,
+    entryDate: localFallback.entryDate,
     goalName:
       resolvedKind === 'savings'
         ? (d.goalName || '').trim() || localFallback.goalName || title

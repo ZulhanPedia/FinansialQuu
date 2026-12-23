@@ -536,6 +536,7 @@ export function App() {
         totalBalanceText: formatIDR(spendableTotal),
         hideBalances: Boolean(state.preferences.hideBalances),
         recent,
+        wallets: state.wallets.map((w) => ({ id: w.id, name: w.name })),
       });
     }, 200);
 
@@ -571,19 +572,51 @@ export function App() {
         const rawText = entry.text.trim();
         if (!rawText) continue;
 
-        const parsed = parseQuickCommand(rawText, workingState.wallets, workingState.categories);
+        const ov = entry.overrides;
+        let parsed = parseQuickCommand(
+          rawText,
+          workingState.wallets,
+          workingState.categories,
+          ov?.kind === 'debt' && ov.debtKind === 'receivable'
+            ? 'expense'
+            : ov?.kind === 'debt' && ov.debtKind === 'debt'
+              ? 'income'
+              : undefined,
+          ov?.kind
+        );
+
+        if (ov?.kind) {
+          parsed = {
+            ...parsed,
+            kind: ov.kind,
+            ...(ov.debtKind ? { debtKind: ov.debtKind } : {}),
+            ...(ov.savingsAction ? { savingsAction: ov.savingsAction } : {}),
+          };
+        }
+
         const parsedDate = new Date(entry.createdAt);
-        const entryDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+        let entryDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+        if (ov?.date && /^\d{4}-\d{2}-\d{2}$/.test(ov.date)) {
+          const [y, m, d] = ov.date.split('-').map(Number);
+          const localChosen = new Date(y, m - 1, d, entryDate.getHours(), entryDate.getMinutes());
+          if (!Number.isNaN(localChosen.getTime())) {
+            entryDate = localChosen;
+          }
+        }
 
         const execRes = executeQuickCommand(parsed, workingState, {
           entryDate,
+          overrideWalletId: ov?.walletId,
+          overridePersonName: ov?.personName,
+          overrideGoalName: ov?.goalName,
+          overrideUpdateWallet: ov?.updateWallet,
           sourceLabel: 'Widget Android',
         });
 
         if (execRes.ok) {
           workingState = execRes.nextState;
           addedCount += 1;
-          addedLabels.push(parsed.title || rawText);
+          addedLabels.push(ov?.personName || ov?.goalName || parsed.title || rawText);
         } else {
           skippedCount += 1;
         }
@@ -1091,9 +1124,21 @@ export function App() {
       personName?: string;
       goalName?: string;
       updateWallet?: boolean;
+      entryDate?: string;
     }
   ) => {
+    let customEntryDate: Date | undefined;
+    if (extra?.entryDate && /^\d{4}-\d{2}-\d{2}$/.test(extra.entryDate)) {
+      const now = new Date();
+      const [y, m, d] = extra.entryDate.split('-').map(Number);
+      const localChosen = new Date(y, m - 1, d, now.getHours(), now.getMinutes());
+      if (!Number.isNaN(localChosen.getTime())) {
+        customEntryDate = localChosen;
+      }
+    }
+
     const execRes = executeQuickCommand(parsed, stateRef.current, {
+      entryDate: customEntryDate,
       overrideWalletId,
       overrideToWalletId,
       overridePersonName: extra?.personName,

@@ -116,10 +116,19 @@ export function executeQuickCommand(
   state: FinanceState,
   options: ExecuteQuickCommandOptions = {}
 ): ExecuteQuickCommandResult {
-  const entryDate = options.entryDate && !Number.isNaN(options.entryDate.getTime())
-    ? options.entryDate
-    : new Date();
+  let entryDate =
+    options.entryDate && !Number.isNaN(options.entryDate.getTime())
+      ? options.entryDate
+      : new Date();
+  if (!options.entryDate && parsed.entryDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.entryDate)) {
+    const [y, m, d] = parsed.entryDate.split('-').map(Number);
+    const parsedLocal = new Date(y, m - 1, d, entryDate.getHours(), entryDate.getMinutes());
+    if (!Number.isNaN(parsedLocal.getTime())) {
+      entryDate = parsedLocal;
+    }
+  }
   const entryIso = entryDate.toISOString();
+  const entryDateStr = toISODate(entryDate);
   const sourceLabel = options.sourceLabel || 'Catat Cepat';
   const walletNote = `Dibuat otomatis dari ${sourceLabel}`;
 
@@ -174,13 +183,13 @@ export function executeQuickCommand(
     };
   }
 
-  // 2. Utang / Piutang Baru (+ opsional langsung ubah saldo dompet, default TRUE)
+  // 2. Utang / Piutang Baru (+ opsional ubah saldo dompet, default NONAKTIF kecuali diaktifkan)
   if (parsed.kind === 'debt') {
     const debtKind = parsed.debtKind === 'receivable' ? 'receivable' : 'debt';
     const shouldUpdateWallet =
       options.overrideUpdateWallet !== undefined
         ? options.overrideUpdateWallet
-        : parsed.updateWallet !== false;
+        : Boolean(parsed.updateWallet);
 
     const wRes = resolveOrCreateWallet(
       state.wallets,
@@ -193,6 +202,11 @@ export function executeQuickCommand(
       (options.overridePersonName ?? parsed.personName ?? '').trim() ||
       (debtKind === 'receivable' ? 'Peminjam' : walletObj?.name || 'Umum');
 
+    const debtNoteBase = parsed.note || `Dari ${sourceLabel}`;
+    const debtNote = debtNoteBase.includes(entryDateStr)
+      ? debtNoteBase
+      : `${debtNoteBase} · Tgl: ${entryDateStr}`;
+
     const debtId = generateId('debt');
     const newDebt: DebtRecord = {
       id: debtId,
@@ -202,7 +216,7 @@ export function executeQuickCommand(
       paidAmount: 0,
       dueDate: computeDueDate(entryDate, parsed.dueDay),
       walletId: wRes.walletId,
-      note: parsed.note || `Dari ${sourceLabel}`,
+      note: debtNote,
       payments: [],
     };
 
@@ -272,7 +286,7 @@ export function executeQuickCommand(
     const shouldUpdateWallet =
       options.overrideUpdateWallet !== undefined
         ? options.overrideUpdateWallet
-        : parsed.updateWallet !== false;
+        : Boolean(parsed.updateWallet);
     const rawPerson = (options.overridePersonName ?? parsed.personName ?? '').trim();
     const personLower = rawPerson.toLowerCase();
 

@@ -40,6 +40,7 @@ export interface ParsedQuickCommand {
   debtKind?: 'debt' | 'receivable';
   personName?: string;
   updateWallet?: boolean;
+  entryDate?: string; // YYYY-MM-DD (optional override, defaults to today)
   goalName?: string;
   savingsAction?: 'deposit' | 'withdraw';
   recurringType?: 'expense' | 'income';
@@ -960,10 +961,40 @@ function extractDueDay(text: string): number | undefined {
   return Math.min(28, d);
 }
 
+function detectUpdateWalletFlag(input: string): boolean {
+  if (
+    /\b(?:tanpa\s+saldo|catat\s+saja|hanya\s+catat|tidak\s+ubah\s+saldo|jangan\s+ubah\s+saldo|no\s+saldo|non\s*saldo)\b/i.test(
+      input
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:tambah\s+saldo|potong\s+saldo|ubah\s+saldo|masuk\s+saldo|keluar\s+saldo|hutang\s+saldo|utang\s+saldo|piutang\s+saldo|pinjam\s+saldo)\b/i.test(
+      input
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function detectRelativeEntryDate(input: string): string | undefined {
+  if (/\bkemarin\b/i.test(input)) {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  return undefined;
+}
+
 function cleanPersonLabel(raw: string): string {
   const cleaned = cleanSpaces(
     raw
-      .replace(/\b(?:saldo|uang|dana|sebesar|senilai|buat|untuk|catatan|note|dengan|pakai|pake|via|lewat|masuk|ke|dari|di|ya|dong|nya)\b/gi, ' ')
+      .replace(/\b(?:saldo|uang|dana|tanpa|catat|saja|hanya|tambah|potong|ubah|masuk|keluar|kemarin|hari\s+ini|sebesar|senilai|buat|untuk|catatan|note|dengan|pakai|pake|via|lewat|ke|dari|di|ya|dong|nya)\b/gi, ' ')
       .replace(/[.,;:!?-]+$/g, '')
   );
   if (!cleaned) return '';
@@ -1235,11 +1266,13 @@ function detectDebtPaymentCommand(
 
   const personRaw = cleanSpaces(
     cleaned.replace(
-      /\b(?:saya|aku|gw|gue|terima|dapat|bayar|bayaran|nyicil|cicil|cicilan|lunasi|pelunasan|lunas|balikin|kembalikan|angsur|angsuran|hutang|utang|pinjaman|piutang|ke|kepada|dari|untuk|buat|sama|saldo|uang|dana|sebesar|senilai)\b/gi,
+      /\b(?:saya|aku|gw|gue|terima|dapat|bayar|bayaran|nyicil|cicil|cicilan|lunasi|pelunasan|lunas|balikin|kembalikan|angsur|angsuran|hutang|utang|pinjaman|piutang|ke|kepada|dari|untuk|buat|sama|saldo|uang|dana|tanpa|catat|saja|hanya|tambah|potong|ubah|masuk|keluar|kemarin|sebesar|senilai)\b/gi,
       ' '
     )
   );
   const personName = cleanPersonLabel(personRaw);
+  const shouldUpdateWallet = detectUpdateWalletFlag(input);
+  const entryDate = detectRelativeEntryDate(input);
 
   return {
     kind: 'debt_payment',
@@ -1247,7 +1280,8 @@ function detectDebtPaymentCommand(
     type: debtKind === 'receivable' ? 'income' : 'expense',
     debtKind,
     personName,
-    updateWallet: true,
+    updateWallet: shouldUpdateWallet,
+    entryDate,
     amount,
     title:
       debtKind === 'receivable'
@@ -1312,18 +1346,24 @@ function detectDebtCommand(
 
   // Extract person name: look first after "dari / ke / sama / kepada", else strip keywords
   let personName = '';
-  const prepMatch = cleaned.match(/\b(?:dari|sama|kepada|ke|oleh|untuk|buat)\s+([a-z][a-z0-9.'_-]*(?:\s+[a-z][a-z0-9.'_-]*)?)/i);
+  const cleanedWithoutWallet = paymentMethod
+    ? cleanSpaces(
+        cleaned.replace(
+          new RegExp(`\\b${paymentMethod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
+          ' '
+        )
+      )
+    : cleaned;
+  const prepMatch = cleanedWithoutWallet.match(
+    /\b(?:dari|sama|kepada|ke|oleh|untuk|buat)\s+([a-z][a-z0-9.'_-]*(?:\s+[a-z][a-z0-9.'_-]*)?)/i
+  );
   if (prepMatch) {
     personName = cleanPersonLabel(prepMatch[1]);
   }
   if (!personName) {
-    let baseForPerson = cleaned;
-    if (paymentMethod) {
-      baseForPerson = baseForPerson.replace(new RegExp(`\\b${paymentMethod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'), ' ');
-    }
     const stripped = cleanSpaces(
-      baseForPerson.replace(
-        /\b(?:saya|aku|gw|gue|kasih|meminjamkan|pinjamin|pinjemin|minjemin|dipinjam|hutang|utang|ngutang|berhutang|berutang|pinjam|minjem|piutang|pinjaman|saldo|uang|dana|dari|ke|kepada|sama|oleh|untuk|buat|sebesar|senilai|catatan|note)\b/gi,
+      cleanedWithoutWallet.replace(
+        /\b(?:saya|aku|gw|gue|kasih|meminjamkan|pinjamin|pinjemin|minjemin|dipinjam|hutang|utang|ngutang|berhutang|berutang|pinjam|minjem|piutang|pinjaman|saldo|uang|dana|tanpa|catat|saja|hanya|tambah|potong|ubah|masuk|keluar|kemarin|dari|ke|kepada|sama|oleh|untuk|buat|sebesar|senilai|catatan|note)\b/gi,
         ' '
       )
     );
@@ -1331,6 +1371,8 @@ function detectDebtCommand(
   }
 
   const labelKind = debtKind === 'receivable' ? 'Piutang' : 'Hutang';
+  const shouldUpdateWallet = detectUpdateWalletFlag(input);
+  const entryDate = detectRelativeEntryDate(input);
 
   return {
     kind: 'debt',
@@ -1338,7 +1380,8 @@ function detectDebtCommand(
     type: debtKind === 'receivable' ? 'expense' : 'income',
     debtKind,
     personName,
-    updateWallet: true,
+    updateWallet: shouldUpdateWallet,
+    entryDate,
     dueDay,
     amount,
     title: personName ? `${labelKind} ${debtKind === 'receivable' ? 'ke' : 'dari'} ${personName}` : `${labelKind} Baru`,

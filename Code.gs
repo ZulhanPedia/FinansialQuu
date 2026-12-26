@@ -664,6 +664,10 @@ function doPost(e) {
       return jsonOut(handleAppsScriptGeminiParse(body));
     }
 
+    if (action === 'gemini_parse_notification' || action === 'ai_parse_notification') {
+      return jsonOut(handleAppsScriptGeminiParseNotification(body));
+    }
+
     if (action === 'gemini_scan_receipt' || action === 'ai_scan_receipt') {
       return jsonOut(handleAppsScriptGeminiReceiptScan(body));
     }
@@ -1054,6 +1058,51 @@ function handleAppsScriptGeminiParse(body) {
 
   return callUnifiedAiBridge({
     systemText: 'Kamu asisten pencatat keuangan berbahasa Indonesia untuk FinansialQuu. Ekstrak perintah catat transaksi singkat ke JSON murni tanpa markdown dengan field: kind ("transaction"|"initial_balance"), type ("expense"|"income"|"transfer"), amount (integer), title (string), note (string), paymentMethod (string), matchedWalletId (string), suggestedWalletName (string), suggestedWalletType ("cash"|"bank"|"ewallet"|"savings"), toWalletId (string), suggestedToWalletName (string), suggestedToWalletType ("cash"|"bank"|"ewallet"|"savings"), matchedCategoryId (string), suggestedCategoryName (string), suggestedCategoryIcon (string). Aturan: Jika memindahkan dana/saldo antar dompet (misal "pindah/memindahkan dana dari seabank ke tunai", "tarik tunai seabank", "setor tunai bca"), pakai type="transfer" dengan matchedWalletId/suggestedWalletName (asal) dan toWalletId/suggestedToWalletName (tujuan). "saldo <dompet> <nominal>" atau "saldo awal <dompet> <nominal>" pakai kind="initial_balance". gopay, seabank, blu, dana, shopeepay, ovo, linkaja, jago = "ewallet"; bri, bni, btn, livin, mandiri, bca, bsi = "bank".',
+    userText: promptLines,
+    temperature: 0.1
+  }, body.models);
+}
+
+function handleAppsScriptGeminiParseNotification(body) {
+  var appName = String(body.appName || '').trim();
+  var title = String(body.title || '').trim();
+  var text = String(body.text || '').trim();
+  var walletName = String(body.walletName || '').trim();
+  var combined = [title, text].filter(Boolean).join(' - ').trim();
+  if (!combined) {
+    return { ok: false, error: 'Isi notifikasi kosong.' };
+  }
+
+  var otpRe = /\b(?:otp|kode\s+verifikasi|verification\s+code|kode\s+rahasia|kode\s+keamanan|mpin|cvv|password|passcode|kata\s+sandi|jangan\s+berikan|jangan\s+bagikan|do\s+not\s+share)\b/i;
+  if (otpRe.test(combined)) {
+    return {
+      ok: true,
+      keyMode: 'local-security-filter',
+      data: {
+        isTransaction: false,
+        classification: 'ignore',
+        confidence: 'high',
+        amount: 0,
+        title: '',
+        counterparty: '',
+        categoryId: '',
+        reason: 'Diblokir lokal: kata sensitif OTP/keamanan.'
+      }
+    };
+  }
+
+  var maskedTitle = title.replace(/\b\d{4,}(\d{4})\b/g, '****$1').slice(0, 200);
+  var maskedText = text.replace(/\b\d{4,}(\d{4})\b/g, '****$1').slice(0, 600);
+  var promptLines = [
+    'Aplikasi sumber: ' + JSON.stringify(appName),
+    walletName ? ('Dompet terpetakan: ' + JSON.stringify(walletName)) : '',
+    'Judul notifikasi: ' + JSON.stringify(maskedTitle),
+    'Isi notifikasi: ' + JSON.stringify(maskedText),
+    'Daftar kategori tersedia: ' + JSON.stringify(body.categories || [])
+  ].filter(Boolean).join('\n');
+
+  return callUnifiedAiBridge({
+    systemText: 'Kamu classifier notifikasi m-banking & e-wallet Indonesia untuk FinansialQuu. Balas HANYA JSON murni tanpa markdown dengan field: isTransaction (boolean), classification ("income"|"expense"|"transfer"|"ignore"), confidence ("high"|"medium"|"low"), amount (integer rupiah bulat positif atau 0 jika ignore), title (string singkat rapi), counterparty (string pengirim/penerima/merchant), categoryId (string ID kategori yang cocok atau ""), reason (string alasan singkat maks 10 kata). Aturan WAJIB: isTransaction=true HANYA untuk transfer/pembayaran/topup/cashback/bonus/refund yang SUDAH BENAR-BENAR BERHASIL/MASUK/KELUAR. isTransaction=false (ignore) untuk promo, diskon, voucher, "cashback hingga", ajakan transaksi, OTP/PIN/keamanan, gagal/batal, atau info saldo tanpa mutasi. Ambil nominal transaksi, BUKAN sisa saldo/no referensi.',
     userText: promptLines,
     temperature: 0.1
   }, body.models);

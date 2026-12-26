@@ -13,6 +13,7 @@ export type MenuId =
   | 'wishlist'
   | 'sync_center'
   | 'spreadsheet_setup'
+  | 'notification_sync'
   | 'preferences';
 
 export type TransactionType = 'expense' | 'income' | 'transfer';

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Bell,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
@@ -32,6 +33,7 @@ import { CategoriesView } from './components/CategoriesView';
 import { DashboardView } from './components/DashboardView';
 import { DebtsView } from './components/DebtsView';
 import { MoreMenuView } from './components/MoreMenuView';
+import { NotificationAutoView } from './components/NotificationAutoView';
 import { PinLockScreen } from './components/PinLockScreen';
 import { PreferencesSecurityView } from './components/PreferencesSecurityView';
 import { PreviewZipTopBar } from './components/PreviewZipTopBar';
@@ -61,6 +63,23 @@ import {
 import { exportFinanceToExcel } from './services/excelExporter';
 import { executeQuickCommand } from './services/quickCommandExecutor';
 import { ParsedQuickCommand, parseQuickCommand } from './services/quickCommandParser';
+import {
+  analyzeBankNotification,
+  applyVerifiedNotificationToState,
+} from './services/notificationAutoParser';
+import {
+  appendNotificationDecisionLog,
+  consumeNativePendingNotifications,
+  loadNotificationDecisionLogs,
+  loadNotificationSettings,
+  loadOfflineNotificationQueue,
+  NotificationAutoSettings,
+  NotificationDecisionLog,
+  OfflineNotificationQueueItem,
+  saveNotificationSettings,
+  saveOfflineNotificationQueue,
+  syncNotificationConfigToNative,
+} from './services/notificationBridge';
 import {
   consumePendingWidgetEntries,
   consumePendingWidgetMenu,
@@ -145,6 +164,7 @@ const SUB_MENUS: MenuId[] = [
   'wishlist',
   'sync_center',
   'spreadsheet_setup',
+  'notification_sync',
   'preferences',
 ];
 
@@ -176,6 +196,7 @@ const MENU_TITLES: Record<MenuId, string> = {
   wishlist: 'Rencana Belanja',
   sync_center: 'Google Sheets',
   spreadsheet_setup: 'Google Sheets',
+  notification_sync: 'Baca Notifikasi Otomatis',
   preferences: 'Pengaturan & PIN',
 };
 
@@ -491,6 +512,25 @@ export function App() {
   }, []);
 
   const widgetDrainInFlightRef = useRef(false);
+  const notifDrainInFlightRef = useRef(false);
+  const [notifSettings, setNotifSettings] = useState<NotificationAutoSettings>(() =>
+    loadNotificationSettings()
+  );
+  const [notifOfflineQueue, setNotifOfflineQueue] = useState<OfflineNotificationQueueItem[]>(() =>
+    loadOfflineNotificationQueue()
+  );
+  const [notifLogs, setNotifLogs] = useState<NotificationDecisionLog[]>(() =>
+    loadNotificationDecisionLogs()
+  );
+  const [notifProcessing, setNotifProcessing] = useState(false);
+  const notifSettingsRef = useRef(notifSettings);
+  const notifQueueRef = useRef(notifOfflineQueue);
+  useEffect(() => {
+    notifSettingsRef.current = notifSettings;
+  }, [notifSettings]);
+  useEffect(() => {
+    notifQueueRef.current = notifOfflineQueue;
+  }, [notifOfflineQueue]);
 
   // Sync saldo siap pakai & 3 riwayat terbaru ke widget Android Home Screen
   useEffect(() => {
@@ -641,25 +681,191 @@ export function App() {
     }
   }, [navigateTo, showToast]);
 
+  // Konsumsi antrean notifikasi bank Android + proses Antrean Offline lewat Gemini AI saat online
+  const drainNotificationBridge = useCallback(
+    async (manualTrigger = false) => {
+      if (!stateRef.current.preferences.isLoggedIn) return;
+      if (notifDrainInFlightRef.current) return;
+      notifDrainInFlightRef.current = true;
+      setNotifProcessing(true);
+
+      try {
+        // 1. Pull newly captured notifications from Android native SharedPreferences
+        const nativeRes = await consumeNativePendingNotifications();
+        let nextLogs = loadNotificationDecisionLogs();
+
+        if (nativeRes.blockedCount > 0) {
+          nextLogs = appendNotificationDecisionLog({
+            appName: 'Keamanan HP',
+            walletName: '',
+            status: 'blocked_otp',
+            summary: `${nativeRes.blockedCount} notifikasi sensitif/kosong diblokir`,
+            reason: 'Disaring lokal sebelum masuk antrean AI.',
+          });
+        }
+
+        // Combine existing offline queue with freshly received native notifications
+        let combinedQueue: OfflineNotificationQueueItem[] = [
+          ...notifQueueRef.current,
+          ...nativeRes.notifications.map((n) => ({
+            ...n,
+            status: 'pending' as const,
+            attempts: 0,
+          })),
+        ];
+
+        if (combinedQueue.length === 0) {
+          setNotifLogs(nextLogs);
+          return;
+        }
+
+        // Persist immediately so nothing is lost if app closes while processing
+        saveOfflineNotificationQueue(combinedQueue);
+        notifQueueRef.current = combinedQueue;
+        setNotifOfflineQueue(combinedQueue);
+
+        const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (isDeviceOffline) {
+          if (nativeRes.notifications.length > 0) {
+            nextLogs = appendNotificationDecisionLog({
+              appName: 'Antrean Offline',
+              walletName: '',
+              status: 'offline_queued',
+              summary: `${nativeRes.notifications.length} notifikasi menunggu internet`,
+              reason: 'Akan dianalisis Gemini AI saat perangkat online.',
+            });
+            setNotifLogs(nextLogs);
+            showToast(
+              `${nativeRes.notifications.length} notifikasi disimpan ke Antrean Offline.`
+            );
+          } else if (manualTrigger) {
+            showToast('Perangkat masih offline. Antrean akan diproses saat online.');
+          }
+          return;
+        }
+
+        let workingState = stateRef.current;
+        const remainingQueue: OfflineNotificationQueueItem[] = [];
+        let recordedCount = 0;
+        let mergedCount = 0;
+        let ignoredCount = 0;
+        const autoMerge = notifSettingsRef.current.autoMergeTransfers !== false;
+
+        for (const item of combinedQueue) {
+          const analysis = await analyzeBankNotification(
+            item,
+            workingState.categories,
+            workingState.syncConfig
+          );
+
+          if (!analysis.ok && analysis.shouldQueueOffline) {
+            remainingQueue.push({
+              ...item,
+              status: 'error',
+              attempts: (item.attempts || 0) + 1,
+              lastError: analysis.error || 'Menunggu koneksi ke Gemini AI.',
+            });
+            continue;
+          }
+
+          if (!analysis.data?.isTransaction) {
+            ignoredCount += 1;
+            nextLogs = appendNotificationDecisionLog({
+              appName: item.appName,
+              walletName: item.walletName,
+              status: analysis.source === 'local-security' ? 'blocked_otp' : 'ignored',
+              summary: (item.title || item.text).slice(0, 60) || 'Notifikasi non-transaksi',
+              reason: analysis.data?.reason || 'Bukan transfer/cashback nyata.',
+            });
+            continue;
+          }
+
+          const applied = applyVerifiedNotificationToState(
+            workingState,
+            item,
+            analysis.data,
+            autoMerge
+          );
+          workingState = applied.nextState;
+          if (applied.status === 'merged_transfer') {
+            mergedCount += 1;
+          } else {
+            recordedCount += 1;
+          }
+
+          nextLogs = appendNotificationDecisionLog({
+            appName: item.appName,
+            walletName: item.walletName,
+            status: applied.status,
+            summary: applied.summary,
+            amount: analysis.data.amount,
+            txType: analysis.data.classification === 'ignore' ? undefined : analysis.data.classification,
+            reason: analysis.data.reason,
+          });
+        }
+
+        saveOfflineNotificationQueue(remainingQueue);
+        notifQueueRef.current = remainingQueue;
+        setNotifOfflineQueue(remainingQueue);
+        setNotifLogs(nextLogs);
+
+        if (recordedCount > 0 || mergedCount > 0) {
+          stateRef.current = workingState;
+          setState(workingState);
+          setAutoSyncTick((n) => n + 1);
+          const parts: string[] = [];
+          if (recordedCount > 0) parts.push(`${recordedCount} dicatat`);
+          if (mergedCount > 0) parts.push(`${mergedCount} transfer digabung`);
+          if (ignoredCount > 0) parts.push(`${ignoredCount} promo/OTP diabaikan`);
+          if (remainingQueue.length > 0) parts.push(`${remainingQueue.length} tetap di antrean offline`);
+          showToast(`Notifikasi AI: ${parts.join(', ')}.`);
+        } else if (manualTrigger) {
+          if (ignoredCount > 0 && remainingQueue.length === 0) {
+            showToast(`${ignoredCount} notifikasi diabaikan (promo/non-transaksi).`);
+          } else if (remainingQueue.length > 0) {
+            showToast(`${remainingQueue.length} notifikasi masih menunggu koneksi AI.`);
+          }
+        }
+      } finally {
+        notifDrainInFlightRef.current = false;
+        setNotifProcessing(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (!state.preferences.isLoggedIn) return;
+    void syncNotificationConfigToNative(notifSettings);
+  }, [state.preferences.isLoggedIn, notifSettings]);
+
   useEffect(() => {
     if (!state.preferences.isLoggedIn) return;
     void drainWidgetBridge();
+    void drainNotificationBridge(false);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void drainWidgetBridge();
+        void drainNotificationBridge(false);
       }
     };
     const onFocus = () => {
       void drainWidgetBridge();
+      void drainNotificationBridge(false);
+    };
+    const onOnline = () => {
+      void drainNotificationBridge(false);
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
     };
-  }, [state.preferences.isLoggedIn, drainWidgetBridge]);
+  }, [state.preferences.isLoggedIn, drainWidgetBridge, drainNotificationBridge]);
 
   const addUpdateLog = useCallback(
     (entry: Omit<UpdateLogEntry, 'id' | 'timestamp'>) => {
@@ -1702,6 +1908,7 @@ export function App() {
     {
       title: 'Cadangan & Pengaturan',
       items: [
+        { id: 'notification_sync', label: 'Baca Notifikasi', Icon: Bell },
         { id: 'sync_center', label: 'Google Sheets', Icon: FileSpreadsheet },
         { id: 'preferences', label: 'Pengaturan & PIN', Icon: ShieldCheck },
       ],
@@ -2085,6 +2292,7 @@ export function App() {
           {activeMenu === 'more' && (
             <MoreMenuView
               currentVersion={state.updateConfig.currentVersion}
+              notifOfflineCount={notifOfflineQueue.length}
               onNavigate={navigateTo}
             />
           )}
@@ -2410,6 +2618,37 @@ export function App() {
                   setAutoSyncTick((n) => n + 1);
                 }
               }}
+            />
+          )}
+
+          {activeMenu === 'notification_sync' && (
+            <NotificationAutoView
+              wallets={state.wallets}
+              categories={state.categories}
+              syncConfig={state.syncConfig}
+              settings={notifSettings}
+              offlineQueue={notifOfflineQueue}
+              decisionLogs={notifLogs}
+              processingQueue={notifProcessing}
+              onUpdateSettings={(next) => {
+                setNotifSettings(next);
+                saveNotificationSettings(next);
+              }}
+              onProcessOfflineQueue={() => drainNotificationBridge(true)}
+              onRemoveQueueItem={(id) => {
+                const next = notifQueueRef.current.filter((q) => q.id !== id);
+                saveOfflineNotificationQueue(next);
+                notifQueueRef.current = next;
+                setNotifOfflineQueue(next);
+              }}
+              onClearOfflineQueue={() => {
+                saveOfflineNotificationQueue([]);
+                notifQueueRef.current = [];
+                setNotifOfflineQueue([]);
+                showToast('Antrean offline notifikasi dikosongkan.');
+              }}
+              onClearLogs={() => setNotifLogs([])}
+              onNotify={showToast}
             />
           )}
 

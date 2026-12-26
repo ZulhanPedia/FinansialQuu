@@ -186,6 +186,33 @@ if (fs.existsSync(manifestPath)) {
     ].join('\\n');
     manifest = manifest.replace('</application>', widgetManifestBlock);
   }
+  if (!manifest.includes('android.intent.category.LAUNCHER</category>') && !manifest.includes('<queries>')) {
+    const queriesBlock = [
+      '    <queries>',
+      '        <intent>',
+      '            <action android:name="android.intent.action.MAIN" />',
+      '            <category android:name="android.intent.category.LAUNCHER" />',
+      '        </intent>',
+      '    </queries>',
+      '</manifest>',
+    ].join('\\n');
+    manifest = manifest.replace('</manifest>', queriesBlock);
+  }
+  if (!manifest.includes('FinansialQuuNotificationListener')) {
+    const notifServiceBlock = [
+      '        <service',
+      '            android:name=".FinansialQuuNotificationListener"',
+      '            android:label="FinansialQuu Auto Catat"',
+      '            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"',
+      '            android:exported="true">',
+      '            <intent-filter>',
+      '                <action android:name="android.service.notification.NotificationListenerService" />',
+      '            </intent-filter>',
+      '        </service>',
+      '    </application>',
+    ].join('\\n');
+    manifest = manifest.replace('</application>', notifServiceBlock);
+  }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
@@ -1349,7 +1376,286 @@ public class FinansialQuuWidgetPlugin extends Plugin {
 \`;
 fs.writeFileSync(widgetPluginPath, widgetPluginJava, 'utf8');
 
-// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin, FinansialQuuWidgetPlugin & Android back-gesture history handling in MainActivity.java
+const notifListenerPath = path.join(mainJavaDir, 'FinansialQuuNotificationListener.java');
+const notifListenerJava = \`package com.zulhanpedia.finansialquu;
+
+import android.app.Notification;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class FinansialQuuNotificationListener extends NotificationListenerService {
+    public static final String PREFS_NAME = "fq_notif_store";
+    public static final String KEY_ENABLED = "enabled";
+    public static final String KEY_ALLOWED_APPS = "allowed_apps_json";
+    public static final String KEY_PENDING_NOTIFS = "pending_notifs_json";
+    public static final String KEY_RECENT_HASHES = "recent_hashes_json";
+    public static final String KEY_BLOCKED_COUNT = "blocked_count";
+
+    private static final Pattern OTP_RE = Pattern.compile(
+        "(?i)\\\\\\\\b(?:otp|kode\\\\\\\\s+verifikasi|verification\\\\\\\\s+code|kode\\\\\\\\s+rahasia|kode\\\\\\\\s+keamanan|mpin|cvv|password|passcode|kata\\\\\\\\s+sandi|jangan\\\\\\\\s+berikan|jangan\\\\\\\\s+bagikan|do\\\\\\\\s+not\\\\\\\\s+share)\\\\\\\\b"
+    );
+    private static final Pattern HAS_DIGIT_RE = Pattern.compile("\\\\\\\\d");
+    private static final Pattern MASK_ACCOUNT_RE = Pattern.compile("\\\\\\\\b\\\\\\\\d{4,}(\\\\\\\\d{4})\\\\\\\\b");
+
+    @Override
+    public void onNotificationPosted(StatusBarNotification sbn) {
+        if (sbn == null || sbn.getNotification() == null) return;
+        String pkg = sbn.getPackageName();
+        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return;
+
+        Notification n = sbn.getNotification();
+        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
+
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_ENABLED, false)) return;
+
+        JSONObject allowedObj;
+        try {
+            allowedObj = new JSONObject(prefs.getString(KEY_ALLOWED_APPS, "{}"));
+        } catch (Exception ex) {
+            return;
+        }
+        if (!allowedObj.has(pkg)) return;
+
+        JSONObject appCfg = allowedObj.optJSONObject(pkg);
+        String appName = appCfg != null ? appCfg.optString("appName", pkg) : pkg;
+        String walletId = appCfg != null ? appCfg.optString("walletId", "") : "";
+        String walletName = appCfg != null ? appCfg.optString("walletName", "") : "";
+
+        Bundle extras = n.extras;
+        if (extras == null) return;
+        CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
+        CharSequence textCs = extras.getCharSequence(Notification.EXTRA_TEXT);
+        CharSequence bigCs = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+
+        String title = titleCs != null ? titleCs.toString().trim() : "";
+        String shortText = textCs != null ? textCs.toString().trim() : "";
+        String bigText = bigCs != null ? bigCs.toString().trim() : "";
+        String text = bigText.length() > shortText.length() ? bigText : shortText;
+
+        String combined = (title + " " + text).trim();
+        if (combined.isEmpty()) return;
+
+        // Local security filter: drop OTP/PIN/CVV/password immediately (never stored!)
+        if (OTP_RE.matcher(combined).find()) {
+            int blocked = prefs.getInt(KEY_BLOCKED_COUNT, 0) + 1;
+            prefs.edit().putInt(KEY_BLOCKED_COUNT, blocked).apply();
+            return;
+        }
+
+        // Require at least one digit (skip pure text promos/greetings)
+        if (!HAS_DIGIT_RE.matcher(combined).find()) {
+            return;
+        }
+
+        // Deduplicate identical notifications within 120 seconds
+        long nowMs = System.currentTimeMillis();
+        String sig = String.valueOf((pkg + "|" + title + "|" + text).hashCode());
+        try {
+            JSONObject hashes = new JSONObject(prefs.getString(KEY_RECENT_HASHES, "{}"));
+            JSONObject cleanedHashes = new JSONObject();
+            Iterator<String> keys = hashes.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                long ts = hashes.optLong(k, 0L);
+                if (nowMs - ts < 120000L) {
+                    cleanedHashes.put(k, ts);
+                }
+            }
+            if (cleanedHashes.has(sig)) return;
+            cleanedHashes.put(sig, nowMs);
+
+            String maskedTitle = MASK_ACCOUNT_RE.matcher(title).replaceAll("****$1");
+            String maskedText = MASK_ACCOUNT_RE.matcher(text).replaceAll("****$1");
+
+            SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+            JSONObject item = new JSONObject();
+            item.put("id", "ntf_" + UUID.randomUUID().toString().substring(0, 8));
+            item.put("packageName", pkg);
+            item.put("appName", appName);
+            item.put("walletId", walletId);
+            item.put("walletName", walletName);
+            item.put("title", maskedTitle.length() > 200 ? maskedTitle.substring(0, 200) : maskedTitle);
+            item.put("text", maskedText.length() > 600 ? maskedText.substring(0, 600) : maskedText);
+            item.put("postedAt", isoFmt.format(new Date(sbn.getPostTime() > 0 ? sbn.getPostTime() : nowMs)));
+
+            JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
+            JSONArray nextArr = new JSONArray();
+            int start = Math.max(0, arr.length() - 99);
+            for (int i = start; i < arr.length(); i++) {
+                nextArr.put(arr.get(i));
+            }
+            nextArr.put(item);
+
+            prefs.edit()
+                .putString(KEY_PENDING_NOTIFS, nextArr.toString())
+                .putString(KEY_RECENT_HASHES, cleanedHashes.toString())
+                .apply();
+        } catch (Exception ignored) {
+            // Keep service stable even on malformed payload
+        }
+    }
+}
+\`;
+fs.writeFileSync(notifListenerPath, notifListenerJava, 'utf8');
+
+const notifPluginPath = path.join(mainJavaDir, 'FinansialQuuNotificationPlugin.java');
+const notifPluginJava = \`package com.zulhanpedia.finansialquu;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.provider.Settings;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "FinansialQuuNotification")
+public class FinansialQuuNotificationPlugin extends Plugin {
+    private boolean hasNotificationAccess(Context ctx) {
+        String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
+        if (flat == null || flat.isEmpty()) return false;
+        String pkg = ctx.getPackageName();
+        return flat.contains(pkg + "/") || flat.contains(pkg);
+    }
+
+    @PluginMethod
+    public void isEnabled(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("enabled", hasNotificationAccess(getContext()));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject("Tidak dapat membuka pengaturan akses notifikasi.");
+        }
+    }
+
+    @PluginMethod
+    public void getInstalledApps(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            PackageManager pm = ctx.getPackageManager();
+            String selfPkg = ctx.getPackageName();
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> list = pm.queryIntentActivities(mainIntent, 0);
+
+            JSONArray arr = new JSONArray();
+            JSONObject seen = new JSONObject();
+            if (list != null) {
+                for (ResolveInfo ri : list) {
+                    if (ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg.equals(selfPkg) || seen.has(pkg)) continue;
+                    CharSequence labelCs = ri.loadLabel(pm);
+                    String label = labelCs != null ? labelCs.toString().trim() : pkg;
+                    if (label.isEmpty()) label = pkg;
+                    seen.put(pkg, true);
+
+                    JSONObject obj = new JSONObject();
+                    obj.put("packageName", pkg);
+                    obj.put("appName", label);
+                    arr.put(obj);
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("appsJson", arr.toString());
+            call.resolve(res);
+        } catch (Exception ex) {
+            JSObject res = new JSObject();
+            res.put("appsJson", "[]");
+            call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void saveConfig(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        String allowedAppsJson = call.getString("allowedAppsJson", "{}");
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            FinansialQuuNotificationListener.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        prefs.edit()
+            .putBoolean(FinansialQuuNotificationListener.KEY_ENABLED, enabled)
+            .putString(FinansialQuuNotificationListener.KEY_ALLOWED_APPS, allowedAppsJson != null ? allowedAppsJson : "{}")
+            .apply();
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumePendingNotifications(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            FinansialQuuNotificationListener.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String json = prefs.getString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]");
+        int blockedCount = prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0);
+        prefs.edit()
+            .putString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]")
+            .putInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0)
+            .apply();
+
+        JSObject res = new JSObject();
+        res.put("notificationsJson", json != null ? json : "[]");
+        res.put("blockedCount", blockedCount);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getStats(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            FinansialQuuNotificationListener.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        int queueCount = 0;
+        try {
+            JSONArray arr = new JSONArray(prefs.getString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]"));
+            queueCount = arr.length();
+        } catch (Exception ignored) {}
+        int blockedCount = prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0);
+        JSObject res = new JSObject();
+        res.put("queueCount", queueCount);
+        res.put("blockedCount", blockedCount);
+        call.resolve(res);
+    }
+}
+\`;
+fs.writeFileSync(notifPluginPath, notifPluginJava, 'utf8');
+
+// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin, FinansialQuuWidgetPlugin, FinansialQuuNotificationPlugin & Android back-gesture history handling in MainActivity.java
 const mainActivityJava = \`package com.zulhanpedia.finansialquu;
 
 import android.content.Context;
@@ -1365,6 +1671,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ApkInstallerPlugin.class);
         registerPlugin(ReceiptCameraPlugin.class);
         registerPlugin(FinansialQuuWidgetPlugin.class);
+        registerPlugin(FinansialQuuNotificationPlugin.class);
         storeWidgetMenuIntent(getIntent());
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

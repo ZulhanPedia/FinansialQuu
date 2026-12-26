@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bell,
   CalendarClock,
   CalendarDays,
   ChevronRight,
@@ -16,11 +17,13 @@ import { MenuId } from '../types/finance';
 
 interface MoreMenuViewProps {
   currentVersion: string;
+  notifOfflineCount?: number;
   onNavigate: (menu: MenuId) => void;
 }
 
 export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
   currentVersion,
+  notifOfflineCount = 0,
   onNavigate,
 }) => {
   const sections: {
@@ -89,6 +92,13 @@ export const MoreMenuView: React.FC<MoreMenuViewProps> = ({
     {
       title: 'Google Sheets & Pengaturan',
       items: [
+        {
+          id: 'notification_sync',
+          label: 'Baca Notifikasi Otomatis',
+          subtitle: 'Auto-catat transfer & cashback via AI',
+          Icon: Bell,
+          meta: notifOfflineCount > 0 ? `${notifOfflineCount} offline` : undefined,
+        },
         {
           id: 'sync_center',
           label: 'Google Sheets',

@@ -2414,9 +2414,10 @@ jobs:
         env:
           GH_TOKEN: \${{ github.token }}
         run: |
-          RELEASE_JSON=\$(curl -s -H "Authorization: Bearer \${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/\${{ github.repository }}/releases?per_page=100" || echo "[]")
+          curl -sS -o /tmp/fq_releases.json -H "Authorization: Bearer \${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/\${{ github.repository }}/releases?per_page=100" || echo "[]" > /tmp/fq_releases.json
           SEQ_NUM=\$(node -e '
-            const raw = process.argv[1] || "[]";
+            const fs = require("fs");
+            const raw = fs.existsSync("/tmp/fq_releases.json") ? fs.readFileSync("/tmp/fq_releases.json", "utf8") : "[]";
             let list = [];
             try { list = JSON.parse(raw); } catch {}
             if (!Array.isArray(list)) list = [];
@@ -2427,7 +2428,8 @@ jobs:
             }
             const nextSeq = Math.max(maxSeq + 1, list.length + 1);
             console.log(nextSeq);
-          ' "\$RELEASE_JSON")
+          ')
+          rm -f /tmp/fq_releases.json
 
           if [[ "\$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="\${GITHUB_REF_NAME}"

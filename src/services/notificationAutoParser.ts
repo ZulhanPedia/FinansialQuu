@@ -69,6 +69,141 @@ function isOnline(): boolean {
   return navigator.onLine !== false;
 }
 
+async function tryAppsScriptLegacyGeminiParse(
+  endpoint: { webAppUrl: string; secretPin: string },
+  appName: string,
+  title: string,
+  text: string,
+  walletName: string,
+  categories: Category[]
+): Promise<AnalyzeNotificationResult> {
+  const promptText = [
+    'KLASIFIKASI NOTIFIKASI BANK (HANYA transaksi yang SUDAH BERHASIL/MASUK/KELUAR. Jika promo, diskon, voucher, iklan, "cashback hingga", ajakan transaksi, info saldo tanpa mutasi, OTP/PIN/keamanan, atau gagal/batal, WAJIB set amount=0 dan title="IGNORE").',
+    `Aplikasi: ${appName || 'Bank/E-Wallet'}.`,
+    walletName ? `Dompet: ${walletName}.` : '',
+    title ? `Judul: ${title}.` : '',
+    text ? `Isi: ${text}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  try {
+    const res = await fetch(endpoint.webAppUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'gemini_parse',
+        pin: endpoint.secretPin,
+        text: promptText,
+        categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+        models: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite'],
+      }),
+    });
+
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      noKey?: boolean;
+      keyMode?: string;
+      data?: Record<string, unknown>;
+      error?: string;
+    };
+
+    if (payload.ok && payload.data) {
+      const rawTitle = String(payload.data.title || '').trim();
+      const rawType = String(payload.data.type || 'expense').toLowerCase();
+      const rawAmount = Number(payload.data.amount || 0);
+      const isIgnored =
+        !Number.isFinite(rawAmount) ||
+        rawAmount <= 0 ||
+        !rawTitle ||
+        /^ignore\b/i.test(rawTitle) ||
+        /\b(?:diabaikan|bukan transaksi|promo saja|iklan)\b/i.test(rawTitle);
+
+      if (isIgnored) {
+        return {
+          ok: true,
+          shouldQueueOffline: false,
+          source: 'gemini',
+          modelUsed: payload.keyMode ? `${payload.keyMode}` : 'gemini-apps-script',
+          data: {
+            isTransaction: false,
+            classification: 'ignore',
+            confidence: 'high',
+            amount: 0,
+            title: '',
+            counterparty: '',
+            categoryId: '',
+            reason: 'Diabaikan Gemini AI (bukan transaksi berhasil).',
+          },
+        };
+      }
+
+      const classification: 'income' | 'expense' | 'transfer' =
+        rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
+      const suggestedCatName = String(payload.data.suggestedCategoryName || '').trim().toLowerCase();
+      const matchedCatId =
+        String(payload.data.matchedCategoryId || '').trim() ||
+        (suggestedCatName && classification !== 'transfer'
+          ? categories.find(
+              (c) =>
+                c.type === classification &&
+                (c.name.toLowerCase() === suggestedCatName ||
+                  c.name.toLowerCase().includes(suggestedCatName) ||
+                  suggestedCatName.includes(c.name.toLowerCase()))
+            )?.id || ''
+          : '');
+
+      return {
+        ok: true,
+        shouldQueueOffline: false,
+        source: 'gemini',
+        modelUsed: payload.keyMode ? `${payload.keyMode}` : 'gemini-apps-script',
+        data: normalizeAiClassification(
+          {
+            isTransaction: true,
+            classification,
+            confidence: 'medium',
+            amount: Math.round(rawAmount),
+            title: rawTitle,
+            counterparty: '',
+            categoryId: matchedCatId,
+            reason:
+              classification === 'income'
+                ? 'Terdeteksi pemasukan berhasil oleh Gemini AI.'
+                : classification === 'transfer'
+                  ? 'Terdeteksi transfer saldo oleh Gemini AI.'
+                  : 'Terdeteksi pengeluaran berhasil oleh Gemini AI.',
+          },
+          categories
+        ),
+      };
+    }
+
+    if (payload.noKey) {
+      return {
+        ok: false,
+        shouldQueueOffline: true,
+        source: 'offline',
+        error: 'API key AI belum diatur di Script Properties Apps Script.',
+      };
+    }
+
+    return {
+      ok: false,
+      shouldQueueOffline: true,
+      source: 'offline',
+      error: payload.error || 'Gagal menghubungi AI melalui Apps Script.',
+    };
+  } catch {
+    return {
+      ok: false,
+      shouldQueueOffline: true,
+      source: 'offline',
+      error: 'Koneksi internet tidak tersedia. Disimpan ke antrean offline.',
+    };
+  }
+}
+
 async function tryAppsScriptNotificationParse(
   appName: string,
   title: string,
@@ -114,14 +249,23 @@ async function tryAppsScriptNotificationParse(
       };
     }
 
-    if (payload.noKey || /Aksi POST tidak dikenal/i.test(payload.error || '')) {
+    if (/Aksi POST tidak dikenal/i.test(payload.error || '')) {
+      return tryAppsScriptLegacyGeminiParse(
+        endpoint,
+        appName,
+        title,
+        text,
+        walletName,
+        categories
+      );
+    }
+
+    if (payload.noKey) {
       return {
         ok: false,
         shouldQueueOffline: true,
         source: 'offline',
-        error: payload.noKey
-          ? 'API key AI belum diatur di Script Properties Apps Script.'
-          : 'Kode.js Master belum diperbarui: salin Kode_Master.js dari ZIP terbaru ke Apps Script lalu Deploy → Versi baru.',
+        error: 'API key AI belum diatur di Script Properties Apps Script.',
       };
     }
 

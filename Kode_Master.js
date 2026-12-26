@@ -15,7 +15,7 @@
 // ============================================================================
 
 var SERVER_MODE = 'master';
-var SECRET_PIN = 'FIN2026';
+var SECRET_PIN = '1313';
 var MASTER_FOLDER_NAME = 'FinansialQuu_Users';
 var TIMEZONE = 'Asia/Jakarta';
 var CURRENCY_FMT = '"Rp "#,##0';

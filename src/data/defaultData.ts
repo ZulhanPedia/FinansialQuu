@@ -5,7 +5,7 @@ export const APP_VERSION = '1.0.0';
 // Tempel URL /exec hasil Deployment Spreadsheet Induk di sini sebelum build APK final
 export const DEFAULT_MASTER_SHEETS_URL: string =
   'https://script.google.com/macros/s/AKfycbwW2-y_5CIPVJ0FEFZJtg5u8yvY09ehiKTp17Wmb6mWT-UCSGS-iL7UJR7Uj2UNDyrl/exec';
-export const DEFAULT_MASTER_SECRET_PIN: string = 'FIN2026';
+export const DEFAULT_MASTER_SECRET_PIN: string = '1313';
 
 export const DEFAULT_WALLETS: Wallet[] = [
   {

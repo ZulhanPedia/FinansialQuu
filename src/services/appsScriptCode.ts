@@ -1362,5 +1362,7 @@ export function getMasterAppsScriptCode(): string {
   return FINANSIALKU_APPS_SCRIPT.replace(
     '// FinansialQuu - Google Apps Script Bridge (Spreadsheet Pribadi)',
     '// FinansialQuu - Google Apps Script Bridge (SPREADSHEET INDUK / MASTER)'
-  ).replace("var SERVER_MODE = 'personal';", "var SERVER_MODE = 'master';");
+  )
+    .replace("var SERVER_MODE = 'personal';", "var SERVER_MODE = 'master';")
+    .replace("var SECRET_PIN = 'FIN2026';", "var SECRET_PIN = '1313';");
 }

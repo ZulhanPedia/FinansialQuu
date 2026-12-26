@@ -1466,22 +1466,34 @@ export function parseQuickCommand(
     if (recurringParsed) return recurringParsed;
   }
 
-  // 0. Check for "saldo awal <dompet> <nominal>" or "saldo <dompet> <nominal>" shortcut
+  // 0. Check for "saldo awal <dompet> <nominal>", "saldo <dompet> <nominal>", or "tambah/buat dompet baru <dompet> [saldo] <nominal>"
   const saldoAwalMatch = input.match(/^(?:(?:atur|set)\s+)?saldo\s+(?:awal\s+)?(.+)$/i);
+  const newWalletMatch =
+    !saldoAwalMatch
+      ? input.match(
+          /^(?:(?:tambah|tambahkan|buat|bikin|daftar|add)\s+)?(?:dompet|rekening|wallet|akun|e-?wallet)(?:\s+baru)?\s+(.+)$/i
+        )
+      : null;
+  const walletInitBody = saldoAwalMatch?.[1] || newWalletMatch?.[1] || '';
   if (
-    saldoAwalMatch &&
+    walletInitBody &&
     forcedKind !== 'transaction' &&
-    !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar|pindah|memindahkan|pindahkan|mutasi|geser|hutang|utang|piutang|pinjam|nabung|tabung)\b/i.test(
-      saldoAwalMatch[1]
+    !/\b(?:beli|bayar|makan|minum|jajan|belanja|transfer|tf|kirim|keluar|pindah|memindahkan|pindahkan|mutasi|geser|hutang|utang|piutang|pinjam|nabung|tabung|hapus|ganti)\b/i.test(
+      walletInitBody
     ) &&
-    !/\bdari\s+.+?\s+ke\b/i.test(saldoAwalMatch[1])
+    !/\bdari\s+.+?\s+ke\b/i.test(walletInitBody)
   ) {
-    const body = saldoAwalMatch[1];
     const amtRe = /(?:^|\s)([+-]?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(rb|ribu|k|jt|juta|m)?)\b/i;
-    const mAmt = amtRe.exec(body);
+    const mAmt = amtRe.exec(walletInitBody);
     const amount = mAmt ? parseAmountToken(mAmt[2], mAmt[3]) : 0;
     const rawWalletName = cleanSpaces(
-      mAmt ? `${body.slice(0, mAmt.index)} ${body.slice(mAmt.index + mAmt[0].length)}` : body
+      (mAmt
+        ? `${walletInitBody.slice(0, mAmt.index)} ${walletInitBody.slice(mAmt.index + mAmt[0].length)}`
+        : walletInitBody
+      ).replace(
+        /\b(?:dengan|pake|pakai|saldo|awal|baru|sebesar|senilai|nominal|isi|sejumlah|senilai|rp\.?)\b/gi,
+        ' '
+      )
     );
 
     const matchedRule = PAYMENT_RULES.find((r) => r.pattern.test(rawWalletName));
@@ -1500,8 +1512,15 @@ export function parseQuickCommand(
       valid: amount > 0 && Boolean(displayWalletName),
       type: 'income',
       amount,
-      title: displayWalletName ? `Saldo Awal ${displayWalletName}` : 'Saldo Awal',
-      note: 'Pengaturan saldo awal dompet',
+      title: displayWalletName
+        ? newWalletMatch && !existingWallet
+          ? `Dompet Baru ${displayWalletName}`
+          : `Saldo Awal ${displayWalletName}`
+        : 'Saldo Awal',
+      note:
+        newWalletMatch && !existingWallet
+          ? 'Tambah dompet baru & saldo awal'
+          : 'Pengaturan saldo awal dompet',
       paymentMethod: displayWalletName,
       matchedWalletId: existingWallet?.id || '',
       suggestedWallet: existingWallet

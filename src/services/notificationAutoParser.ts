@@ -120,8 +120,8 @@ async function tryAppsScriptNotificationParse(
         shouldQueueOffline: true,
         source: 'offline',
         error: payload.noKey
-          ? 'API key AI belum diatur di Apps Script.'
-          : 'Apps Script belum diperbarui untuk analisis notifikasi.',
+          ? 'API key AI belum diatur di Script Properties Apps Script.'
+          : 'Kode.js Master belum diperbarui: salin Kode_Master.js dari ZIP terbaru ke Apps Script lalu Deploy → Versi baru.',
       };
     }
 

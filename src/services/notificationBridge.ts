@@ -254,7 +254,6 @@ export function saveNotificationSettings(settings: NotificationAutoSettings): vo
   } catch {
     // Abaikan jika storage penuh
   }
-  void syncNotificationConfigToNative(settings);
 }
 
 export interface NativeNotificationSyncContext {

@@ -12,6 +12,7 @@ const mainActivityPath = path.join(mainJavaDir, 'MainActivity.java');
 const pluginPath = path.join(mainJavaDir, 'ApkInstallerPlugin.java');
 
 const receiptPluginPath = path.join(mainJavaDir, 'ReceiptCameraPlugin.java');
+const biometricPluginPath = path.join(mainJavaDir, 'FinansialQuuBiometricPlugin.java');
 
 // 1. Add REQUEST_INSTALL_PACKAGES, CAMERA & media permissions in AndroidManifest.xml
 if (fs.existsSync(manifestPath)) {
@@ -2213,7 +2214,153 @@ public class FinansialQuuNotificationPlugin extends Plugin {
 `;
 fs.writeFileSync(notifPluginPath, notifPluginJava, 'utf8');
 
-// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin, FinansialQuuWidgetPlugin, FinansialQuuNotificationPlugin & Android back-gesture history handling in MainActivity.java
+// 3b. Write FinansialQuuBiometricPlugin.java (BIOMETRIC_STRONG + DEVICE_CREDENTIAL, NO weak face unlock)
+const biometricPluginJava = `package com.zulhanpedia.finansialquu;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.os.Build;
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.concurrent.Executor;
+
+@CapacitorPlugin(name = "FinansialQuuBiometric")
+public class FinansialQuuBiometricPlugin extends Plugin {
+
+    @PluginMethod
+    public void isAvailable(PluginCall call) {
+        Context ctx = getContext();
+        BiometricManager bm = BiometricManager.from(ctx);
+
+        int strongAuth = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG);
+        boolean hasStrongBiometric = (strongAuth == BiometricManager.BIOMETRIC_SUCCESS);
+
+        boolean hasDeviceCredential = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int credAuth = bm.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+            hasDeviceCredential = (credAuth == BiometricManager.BIOMETRIC_SUCCESS);
+        } else {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            hasDeviceCredential = (km != null && km.isDeviceSecure());
+        }
+
+        boolean available = hasStrongBiometric || hasDeviceCredential;
+        String statusText;
+        if (hasStrongBiometric && hasDeviceCredential) {
+            statusText = "Sidik jari dan pola/PIN layar HP siap digunakan.";
+        } else if (hasStrongBiometric) {
+            statusText = "Sidik jari siap digunakan.";
+        } else if (hasDeviceCredential) {
+            statusText = "Pola/PIN/sandi layar HP siap digunakan.";
+        } else {
+            statusText = "Aktifkan sidik jari atau kunci layar HP di Pengaturan Android terlebih dahulu.";
+        }
+
+        JSObject res = new JSObject();
+        res.put("available", available);
+        res.put("hasStrongBiometric", hasStrongBiometric);
+        res.put("hasDeviceCredential", hasDeviceCredential);
+        res.put("statusText", statusText);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void authenticate(PluginCall call) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || activity.isFinishing()) {
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            res.put("cancelled", false);
+            res.put("error", "Layar aplikasi belum siap.");
+            call.resolve(res);
+            return;
+        }
+
+        String title = call.getString("title", "Buka FinansialQuu");
+        String subtitle = call.getString("subtitle", "Gunakan sidik jari atau pola/PIN layar HP Anda");
+
+        final boolean[] resolved = new boolean[]{false};
+
+        activity.runOnUiThread(() -> {
+            try {
+                Executor executor = ContextCompat.getMainExecutor(activity);
+                BiometricPrompt prompt = new BiometricPrompt(
+                    activity,
+                    executor,
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                            super.onAuthenticationSucceeded(result);
+                            if (resolved[0]) return;
+                            resolved[0] = true;
+                            JSObject res = new JSObject();
+                            res.put("ok", true);
+                            res.put("cancelled", false);
+                            res.put("error", "");
+                            call.resolve(res);
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                            super.onAuthenticationError(errorCode, errString);
+                            if (resolved[0]) return;
+                            resolved[0] = true;
+                            boolean isCancel =
+                                errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                                || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                                || errorCode == BiometricPrompt.ERROR_CANCELED;
+                            JSObject res = new JSObject();
+                            res.put("ok", false);
+                            res.put("cancelled", isCancel);
+                            res.put("error", errString.toString());
+                            call.resolve(res);
+                        }
+
+                        @Override
+                        public void onAuthenticationFailed() {
+                            super.onAuthenticationFailed();
+                        }
+                    }
+                );
+
+                BiometricPrompt.PromptInfo.Builder builder = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title != null && !title.trim().isEmpty() ? title : "Buka FinansialQuu")
+                    .setSubtitle(subtitle != null ? subtitle : "Gunakan sidik jari atau pola/PIN layar HP Anda");
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    );
+                } else {
+                    builder.setDeviceCredentialAllowed(true);
+                }
+
+                prompt.authenticate(builder.build());
+            } catch (Exception ex) {
+                if (resolved[0]) return;
+                resolved[0] = true;
+                JSObject res = new JSObject();
+                res.put("ok", false);
+                res.put("cancelled", false);
+                res.put("error", ex.getMessage() != null ? ex.getMessage() : "Verifikasi perangkat gagal.");
+                call.resolve(res);
+            }
+        });
+    }
+}
+`;
+fs.writeFileSync(biometricPluginPath, biometricPluginJava, 'utf8');
+
+// 4. Register ApkInstallerPlugin, ReceiptCameraPlugin, FinansialQuuWidgetPlugin, FinansialQuuNotificationPlugin, FinansialQuuBiometricPlugin & Android back-gesture history handling in MainActivity.java
 const mainActivityJava = `package com.zulhanpedia.finansialquu;
 
 import android.content.Context;
@@ -2230,6 +2377,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ReceiptCameraPlugin.class);
         registerPlugin(FinansialQuuWidgetPlugin.class);
         registerPlugin(FinansialQuuNotificationPlugin.class);
+        registerPlugin(FinansialQuuBiometricPlugin.class);
         storeWidgetMenuIntent(getIntent());
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -2319,6 +2467,13 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
             }`
+    );
+  }
+  if (!gradle.includes('androidx.biometric:biometric')) {
+    gradle = gradle.replace(
+      /dependencies\s*\{/,
+      `dependencies {
+    implementation 'androidx.biometric:biometric:1.1.0'`
     );
   }
   fs.writeFileSync(appGradlePath, gradle, 'utf8');

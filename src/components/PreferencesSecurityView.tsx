@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
+  Fingerprint,
   Lock,
   Monitor,
   Moon,
@@ -9,9 +10,14 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
+import {
+  checkBiometricAvailability,
+  isBiometricBridgeSupported,
+} from '../services/biometricBridge';
 import { exportFinanceToExcel } from '../services/excelExporter';
 import { AppPreferences, FinanceState } from '../types/finance';
 import { ConfirmModal } from './ConfirmModal';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface PreferencesSecurityViewProps {
   state: FinanceState;
@@ -33,7 +39,19 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
   const [newPin, setNewPin] = useState(preferences.pinCode);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmMode, setConfirmMode] = useState<'empty' | 'demo' | null>(null);
+  const [biometricHint, setBiometricHint] = useState<string>('');
+  const [biometricSupported] = useState<boolean>(() => isBiometricBridgeSupported());
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void checkBiometricAvailability().then((info) => {
+      if (active) setBiometricHint(info.statusText);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,39 +208,90 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
 
         <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Fingerprint className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                  Sidik Jari / Pola Layar HP
+                </p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                  Terkunci otomatis setelah 30 detik di latar belakang. Cadangan: pola/PIN HP.
+                </p>
+                {biometricHint && (
+                  <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {biometricHint}
+                  </p>
+                )}
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={Boolean(preferences.biometricEnabled)}
+              ariaLabel="Kunci Sidik Jari dan Pola Layar HP"
+              onChange={(nextChecked) => {
+                if (!nextChecked) {
+                  onUpdatePreferences({
+                    ...preferences,
+                    biometricEnabled: false,
+                  });
+                  setNotice('Kunci sidik jari & pola HP dinonaktifkan.');
+                  return;
+                }
+                if (!biometricSupported) {
+                  onUpdatePreferences({
+                    ...preferences,
+                    biometricEnabled: true,
+                  });
+                  setNotice(
+                    'Pengaturan disimpan. Di HP Android (APK), kunci sidik jari & pola layar akan aktif otomatis setelah 30 detik.'
+                  );
+                  return;
+                }
+                void checkBiometricAvailability().then((info) => {
+                  setBiometricHint(info.statusText);
+                  if (!info.available) {
+                    setNotice(
+                      'Aktifkan sidik jari atau pola/PIN layar di Pengaturan HP Android terlebih dahulu.'
+                    );
+                    return;
+                  }
+                  onUpdatePreferences({
+                    ...preferences,
+                    biometricEnabled: true,
+                  });
+                  setNotice('Kunci sidik jari & pola layar HP diaktifkan (jeda 30 detik).');
+                });
+              }}
+            />
+          </div>
+
+          <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div className="min-w-0">
                 <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
                   Kunci Aplikasi dengan PIN
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Minta PIN setiap kali aplikasi dibuka
+                  Terkunci otomatis setelah 30 detik di latar belakang
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
+            <ToggleSwitch
+              checked={preferences.pinEnabled}
+              ariaLabel="Kunci Aplikasi dengan PIN"
+              onChange={(nextChecked) => {
                 const cleanedPin = newPin.replace(/\D/g, '').slice(0, 6);
-                if (!preferences.pinEnabled && cleanedPin.length < 4) {
+                if (nextChecked && cleanedPin.length < 4) {
                   setNotice('Isi kode PIN 4–6 digit terlebih dahulu sebelum mengaktifkan kunci aplikasi.');
                   return;
                 }
                 onUpdatePreferences({
                   ...preferences,
-                  pinEnabled: !preferences.pinEnabled,
+                  pinEnabled: nextChecked,
                   pinCode: cleanedPin.length >= 4 ? cleanedPin : preferences.pinCode,
                 });
               }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                preferences.pinEnabled
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
-              }`}
-            >
-              {preferences.pinEnabled ? 'Aktif' : 'Nonaktif'}
-            </button>
+            />
           </div>
 
           <div>

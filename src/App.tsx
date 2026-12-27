@@ -458,7 +458,11 @@ export function App() {
     editing: null,
   });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !state.preferences.pinEnabled);
+  const isLockConfigured = Boolean(
+    state.preferences.pinEnabled || state.preferences.biometricEnabled
+  );
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isLockConfigured);
+  const backgroundedAtRef = useRef<number | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [autoSyncTick, setAutoSyncTick] = useState(0);
   const stateRef = useRef<FinanceState>(state);
@@ -907,7 +911,19 @@ export function App() {
     void drainNotificationBridge(false);
 
     const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        backgroundedAtRef.current = Date.now();
+        return;
+      }
       if (document.visibilityState === 'visible') {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        const lockActive = Boolean(
+          stateRef.current.preferences.pinEnabled || stateRef.current.preferences.biometricEnabled
+        );
+        if (lockActive && bgAt !== null && Date.now() - bgAt >= 30_000) {
+          setIsUnlocked(false);
+        }
         void drainWidgetBridge();
         void drainNotificationBridge(false);
       }
@@ -1932,10 +1948,12 @@ export function App() {
     );
   }
 
-  if (state.preferences.pinEnabled && !isUnlocked) {
+  if (isLockConfigured && !isUnlocked) {
     return (
       <PinLockScreen
         expectedPin={state.preferences.pinCode}
+        pinEnabled={state.preferences.pinEnabled}
+        biometricEnabled={Boolean(state.preferences.biometricEnabled)}
         userName={state.preferences.userName}
         onUnlock={() => setIsUnlocked(true)}
       />
@@ -2099,9 +2117,9 @@ export function App() {
             )}
           </div>
 
-          {/* Right Zone: Pin Lock + User Name Box */}
+          {/* Right Zone: Lock + User Name Box */}
           <div className="flex items-center gap-1 shrink-0">
-            {state.preferences.pinEnabled && (
+            {isLockConfigured && (
               <button
                 type="button"
                 onClick={() => setIsUnlocked(false)}
@@ -2122,7 +2140,7 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {state.preferences.pinEnabled && (
+            {isLockConfigured && (
               <button
                 type="button"
                 onClick={() => setIsUnlocked(false)}

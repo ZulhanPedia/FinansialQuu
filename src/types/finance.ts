@@ -227,6 +227,7 @@ export interface AppPreferences {
   paydayStartDay: number;
   theme: 'light' | 'dark' | 'system';
   pinEnabled: boolean;
+  biometricEnabled?: boolean;
   pinCode: string;
   hideBalances: boolean;
 }

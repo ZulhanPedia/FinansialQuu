@@ -319,17 +319,43 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onUpdateSettings({ ...settings, enabled: !settings.enabled })}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-colors ${
-              settings.enabled
-                ? 'bg-blue-600 text-white'
-                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
-            }`}
-          >
-            {settings.enabled ? 'Aktif' : 'Nonaktif'}
-          </button>
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.enabled}
+              aria-label="Catat Otomatis dari Notifikasi"
+              onClick={() => {
+                const nextEnabled = !settings.enabled;
+                onUpdateSettings({ ...settings, enabled: nextEnabled });
+                if (nextEnabled) {
+                  window.setTimeout(() => {
+                    void onProcessOfflineQueue();
+                  }, 180);
+                }
+              }}
+              className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                settings.enabled
+                  ? 'bg-blue-600 border-blue-500'
+                  : 'bg-zinc-200 dark:bg-zinc-700 border-zinc-300 dark:border-zinc-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transform transition-transform duration-200 ${
+                  settings.enabled ? 'translate-x-6' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+            <span
+              className={`text-[10px] font-bold tracking-wide uppercase ${
+                settings.enabled
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-zinc-500 dark:text-zinc-400'
+              }`}
+            >
+              {settings.enabled ? 'ON' : 'OFF'}
+            </span>
+          </div>
         </div>
 
         <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
@@ -422,22 +448,40 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateSettings({
-                ...settings,
-                autoMergeTransfers: !settings.autoMergeTransfers,
-              })
-            }
-            className={`px-3 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${
-              settings.autoMergeTransfers
-                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
-            }`}
-          >
-            {settings.autoMergeTransfers ? 'Aktif' : 'Nonaktif'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`text-[10px] font-bold tracking-wide uppercase ${
+                settings.autoMergeTransfers
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-zinc-500 dark:text-zinc-400'
+              }`}
+            >
+              {settings.autoMergeTransfers ? 'ON' : 'OFF'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.autoMergeTransfers}
+              aria-label="Gabung transfer antar dompet"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  autoMergeTransfers: !settings.autoMergeTransfers,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                settings.autoMergeTransfers
+                  ? 'bg-emerald-600 border-emerald-500'
+                  : 'bg-zinc-200 dark:bg-zinc-700 border-zinc-300 dark:border-zinc-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transform transition-transform duration-200 ${
+                  settings.autoMergeTransfers ? 'translate-x-6' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-start gap-2">

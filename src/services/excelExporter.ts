@@ -9,6 +9,7 @@ interface SheetSpec {
   headers: string[];
   rows: CellValue[][];
   currencyCols?: number[]; // 1-indexed
+  headerStyleId?: number;
 }
 
 function escapeXml(value: string): string {
@@ -54,37 +55,41 @@ function buildWorksheetXml(spec: SheetSpec): string {
     )
     .join('')}</cols>`;
 
-  const renderCell = (colIdx1: number, rowIdx1: number, raw: CellValue, isHeader: boolean): string => {
+  const headerStyle = spec.headerStyleId || 1;
+  const renderCell = (colIdx1: number, rowIdx1: number, raw: CellValue, isHeader: boolean, isZebra: boolean): string => {
     const ref = `${colIndexToLetter(colIdx1)}${rowIdx1}`;
     if (isHeader) {
-      return `<c r="${ref}" t="inlineStr" s="1"><is><t>${escapeXml(String(raw ?? ''))}</t></is></c>`;
+      return `<c r="${ref}" t="inlineStr" s="${headerStyle}"><is><t>${escapeXml(String(raw ?? ''))}</t></is></c>`;
     }
+    const baseStyle = isZebra ? 34 : 0;
+    const currStyle = isZebra ? 35 : 2;
     if (typeof raw === 'number' && Number.isFinite(raw)) {
-      const styleId = currencySet.has(colIdx1) ? 2 : 0;
+      const styleId = currencySet.has(colIdx1) ? currStyle : baseStyle;
       return `<c r="${ref}"${styleId ? ` s="${styleId}"` : ''}><v>${raw}</v></c>`;
     }
     if (typeof raw === 'boolean') {
-      return `<c r="${ref}" t="inlineStr"><is><t>${raw ? 'Ya' : 'Tidak'}</t></is></c>`;
+      return `<c r="${ref}" t="inlineStr"${baseStyle ? ` s="${baseStyle}"` : ''}><is><t>${raw ? 'Ya' : 'Tidak'}</t></is></c>`;
     }
     const str = String(raw ?? '');
-    if (!str) return '';
-    return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(str)}</t></is></c>`;
+    if (!str) return baseStyle ? `<c r="${ref}" s="${baseStyle}"/>` : '';
+    return `<c r="${ref}" t="inlineStr"${baseStyle ? ` s="${baseStyle}"` : ''}><is><t xml:space="preserve">${escapeXml(str)}</t></is></c>`;
   };
 
   const rowsXml: string[] = [];
   rowsXml.push(
-    `<row r="1" ht="22" customHeight="1">${spec.headers
-      .map((h, i) => renderCell(i + 1, 1, h, true))
+    `<row r="1" ht="24" customHeight="1">${spec.headers
+      .map((h, i) => renderCell(i + 1, 1, h, true, false))
       .join('')}</row>`
   );
 
   spec.rows.forEach((row, rIdx) => {
     const rowNum = rIdx + 2;
+    const isZebra = rIdx % 2 === 1;
     const cells = row
-      .map((val, cIdx) => renderCell(cIdx + 1, rowNum, val, false))
+      .map((val, cIdx) => renderCell(cIdx + 1, rowNum, val, false, isZebra))
       .filter(Boolean)
       .join('');
-    rowsXml.push(`<row r="${rowNum}">${cells}</row>`);
+    rowsXml.push(`<row r="${rowNum}" ht="19" customHeight="1">${cells}</row>`);
   });
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -100,33 +105,337 @@ function buildWorksheetXml(spec: SheetSpec): string {
 </worksheet>`;
 }
 
+function shortIndoDate(isoDate: string): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const s = String(isoDate || '').slice(0, 10);
+  const parts = s.split('-');
+  if (parts.length !== 3) return s || '-';
+  const mIdx = parseInt(parts[1], 10) - 1;
+  return `${parts[2]} ${months[mIdx] || parts[1]}`;
+}
+
+function buildProgressBarText(pct: number): string {
+  const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+  const total = 14;
+  const filled = Math.round((clamped / 100) * total);
+  return '█'.repeat(filled) + '░'.repeat(total - filled);
+}
+
 function buildStylesXml(): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1">
     <numFmt numFmtId="164" formatCode="&quot;Rp &quot;#,##0"/>
   </numFmts>
-  <fonts count="2">
-    <font><sz val="11"/><color rgb="FF18181B"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  <fonts count="16">
+    <font><sz val="10"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+    <font><b/><sz val="16"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><sz val="10"/><color rgb="FF64748B"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF1B8A4B"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF1E3A5F"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF0D9488"/><name val="Arial"/></font>
+    <font><b/><sz val="16"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF15803D"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FFB91C1C"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF0F766E"/><name val="Arial"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1B8A4B"/><name val="Arial"/></font>
+    <font><b/><sz val="11"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF14532D"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF7F1D1D"/><name val="Arial"/></font>
   </fonts>
-  <fills count="3">
+  <fills count="14">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF2563EB"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A5F"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1B8A4B"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDC2626"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0D9488"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF334155"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF0FDFA"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
-  <borders count="1">
+  <borders count="10">
     <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left style="thin"><color rgb="FFD1FAE5"/></left><right style="thin"><color rgb="FFD1FAE5"/></right><top style="thin"><color rgb="FFD1FAE5"/></top><bottom style="thin"><color rgb="FFD1FAE5"/></bottom><diagonal/></border>
+    <border><left style="thin"><color rgb="FFFECACA"/></left><right style="thin"><color rgb="FFFECACA"/></right><top style="thin"><color rgb="FFFECACA"/></top><bottom style="thin"><color rgb="FFFECACA"/></bottom><diagonal/></border>
+    <border><left style="medium"><color rgb="FF1B8A4B"/></left><right/><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
+    <border><left style="medium"><color rgb="FFDC2626"/></left><right/><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
+    <border><left style="medium"><color rgb="FF1E3A5F"/></left><right/><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
+    <border><left style="medium"><color rgb="FF0D9488"/></left><right/><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
+    <border><left style="thin"><color rgb="FF1B8A4B"/></left><right style="thin"><color rgb="FF1B8A4B"/></right><top style="thin"><color rgb="FF1B8A4B"/></top><bottom style="thin"><color rgb="FF1B8A4B"/></bottom><diagonal/></border>
+    <border><left style="thin"><color rgb="FFDC2626"/></left><right style="thin"><color rgb="FFDC2626"/></right><top style="thin"><color rgb="FFDC2626"/></top><bottom style="thin"><color rgb="FFDC2626"/></bottom><diagonal/></border>
+    <border><left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="36">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="0" fontId="2" fillId="8" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="8" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="6" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="7" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="7" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="7" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="8" fillId="7" borderId="3" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="8" fillId="7" borderId="4" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="8" fillId="7" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="7" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="9" fillId="9" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="10" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="11" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="11" fillId="12" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="12" fillId="8" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="13" fillId="8" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="9" fillId="13" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="10" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="10" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="10" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="8" borderId="0" xfId="0" applyFill="1"/>
+    <xf numFmtId="0" fontId="0" fillId="8" borderId="9" xfId="0" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="164" fontId="0" fillId="8" borderId="9" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"/>
   </cellXfs>
 </styleSheet>`;
+}
+
+function buildDashboardWorksheetXml(state: FinanceState): string {
+  const catMap = new Map(state.categories.map((c) => [c.id, c.name]));
+  const walMap = new Map(state.wallets.map((w) => [w.id, w.name]));
+
+  const totalInitial = state.wallets.reduce((s, w) => s + Number(w.initialBalance || 0), 0);
+  const incomes = state.transactions
+    .filter((t) => t.type === 'income')
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
+  const expenses = state.transactions
+    .filter((t) => t.type === 'expense')
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
+
+  const totalIncome = incomes.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const totalExpense = expenses.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const netFlow = totalIncome - totalExpense;
+  const endingBalance = totalInitial + netFlow;
+  const expensePct = totalIncome > 0 ? Math.min(999, (totalExpense / totalIncome) * 100) : 0;
+  const savingsPct = totalIncome > 0 ? Math.max(0, Math.min(100, (netFlow / totalIncome) * 100)) : 0;
+
+  const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const allDates = state.transactions.map((t) => t.date.slice(0, 10)).filter(Boolean).sort();
+  const now = new Date();
+  let periodeLabel = `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+  if (allDates.length > 0) {
+    const f = allDates[0].split('-');
+    const l = allDates[allDates.length - 1].split('-');
+    if (f.length === 3 && l.length === 3) {
+      const m1 = monthNames[Math.max(0, parseInt(f[1], 10) - 1)] || f[1];
+      const m2 = monthNames[Math.max(0, parseInt(l[1], 10) - 1)] || l[1];
+      periodeLabel = f[0] === l[0] && m1 === m2 ? `${m1} ${f[0]}` : `${m1} ${f[0]} - ${m2} ${l[0]}`;
+    }
+  }
+  const updatedAt = now.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const strCell = (col: number, row: number, val: string, style: number) =>
+    `<c r="${colIndexToLetter(col)}${row}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+  const numCell = (col: number, row: number, val: number, style: number) =>
+    `<c r="${colIndexToLetter(col)}${row}" s="${style}"><v>${Math.round(val)}</v></c>`;
+  const formulaCell = (col: number, row: number, formula: string, val: number, style: number) =>
+    `<c r="${colIndexToLetter(col)}${row}" s="${style}"><f>${escapeXml(formula)}</f><v>${Math.round(val)}</v></c>`;
+  const blankRange = (startCol: number, endCol: number, row: number, style: number) => {
+    let out = '';
+    for (let c = startCol; c <= endCol; c++) {
+      out += `<c r="${colIndexToLetter(c)}${row}" s="${style}"/>`;
+    }
+    return out;
+  };
+
+  const merges = [
+    'B2:N2',
+    'B3:N3',
+    'B6:D6', 'B7:D7', 'B8:D8',
+    'E6:G6', 'E7:G7', 'E8:G8',
+    'I6:K6', 'I7:K7', 'I8:K8',
+    'L6:N6', 'L7:N7', 'L8:N8',
+    'B10:G10', 'I10:N10',
+  ];
+
+  const colWidths = [3, 12, 26, 16, 14, 17, 12, 3.5, 12, 26, 16, 14, 17, 12, 3];
+  const colsXml = `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`;
+
+  const rowsXml: string[] = [];
+  rowsXml.push(`<row r="1" ht="10" customHeight="1">${blankRange(1, 15, 1, 33)}</row>`);
+  rowsXml.push(`<row r="2" ht="28" customHeight="1">${blankRange(1, 1, 2, 33)}${strCell(2, 2, 'LAPORAN KEUANGAN: PEMASUKAN & PENGELUARAN', 3)}${blankRange(3, 14, 2, 3)}${blankRange(15, 15, 2, 33)}</row>`);
+  rowsXml.push(`<row r="3" ht="19" customHeight="1">${blankRange(1, 1, 3, 33)}${strCell(2, 3, `Periode: ${periodeLabel}  |  Status: Berjalan  |  Diperbarui: ${updatedAt}`, 4)}${blankRange(3, 14, 3, 4)}${blankRange(15, 15, 3, 33)}</row>`);
+  rowsXml.push(`<row r="4" ht="10" customHeight="1">${blankRange(1, 15, 4, 33)}</row>`);
+  rowsXml.push(`<row r="5" ht="6" customHeight="1">${blankRange(1, 15, 5, 33)}</row>`);
+
+  rowsXml.push(
+    `<row r="6" ht="19" customHeight="1">` +
+      blankRange(1, 1, 6, 33) +
+      strCell(2, 6, '  TOTAL PEMASUKAN', 9) + blankRange(3, 4, 6, 9) +
+      strCell(5, 6, '  TOTAL PENGELUARAN', 10) + blankRange(6, 7, 6, 10) +
+      blankRange(8, 8, 6, 33) +
+      strCell(9, 6, '  SALDO AKHIR (NET BALANCE)', 11) + blankRange(10, 11, 6, 11) +
+      strCell(12, 6, '  PERSENTASE TABUNGAN', 12) + blankRange(13, 14, 6, 12) +
+      blankRange(15, 15, 6, 33) +
+      `</row>`
+  );
+
+  rowsXml.push(
+    `<row r="7" ht="30" customHeight="1">` +
+      blankRange(1, 1, 7, 33) +
+      numCell(2, 7, totalIncome, 13) + blankRange(3, 4, 7, 13) +
+      numCell(5, 7, totalExpense, 14) + blankRange(6, 7, 7, 14) +
+      blankRange(8, 8, 7, 33) +
+      numCell(9, 7, endingBalance, 15) + blankRange(10, 11, 7, 15) +
+      strCell(12, 7, `  ${savingsPct.toFixed(1)}% Tersimpan`, 16) + blankRange(13, 14, 7, 16) +
+      blankRange(15, 15, 7, 33) +
+      `</row>`
+  );
+
+  rowsXml.push(
+    `<row r="8" ht="19" customHeight="1">` +
+      blankRange(1, 1, 8, 33) +
+      strCell(2, 8, `  ${incomes.length} transaksi masuk tercatat`, 17) + blankRange(3, 4, 8, 17) +
+      strCell(5, 8, `  ${expensePct.toFixed(1)}% dari total pemasukan`, 18) + blankRange(6, 7, 8, 18) +
+      blankRange(8, 8, 8, 33) +
+      strCell(9, 8, `  Selisih arus kas: ${netFlow >= 0 ? '+' : '-'}Rp ${Math.abs(Math.round(netFlow)).toLocaleString('id-ID')}`, 19) + blankRange(10, 11, 8, 19) +
+      strCell(12, 8, `  ${buildProgressBarText(savingsPct)}`, 20) + blankRange(13, 14, 8, 20) +
+      blankRange(15, 15, 8, 33) +
+      `</row>`
+  );
+
+  rowsXml.push(`<row r="9" ht="14" customHeight="1">${blankRange(1, 15, 9, 33)}</row>`);
+  rowsXml.push(
+    `<row r="10" ht="22" customHeight="1">` +
+      blankRange(1, 1, 10, 33) +
+      strCell(2, 10, 'TABEL PEMASUKAN (INCOME)', 21) + blankRange(3, 7, 10, 21) +
+      blankRange(8, 8, 10, 33) +
+      strCell(9, 10, 'TABEL PENGELUARAN (EXPENSES)', 22) + blankRange(10, 14, 10, 22) +
+      blankRange(15, 15, 10, 33) +
+      `</row>`
+  );
+
+  const inH = ['Tanggal', 'Sumber / Keterangan', 'Kategori', 'Metode', 'Jumlah (Rp)', 'Status'];
+  const outH = ['Tanggal', 'Keterangan', 'Kategori', 'Metode', 'Jumlah (Rp)', 'Status'];
+  rowsXml.push(
+    `<row r="11" ht="23" customHeight="1">` +
+      blankRange(1, 1, 11, 33) +
+      inH.map((h, i) => strCell(2 + i, 11, h, 5)).join('') +
+      blankRange(8, 8, 11, 33) +
+      outH.map((h, i) => strCell(9 + i, 11, h, 6)).join('') +
+      blankRange(15, 15, 11, 33) +
+      `</row>`
+  );
+
+  const dataRowCount = Math.max(incomes.length, expenses.length, 1);
+  for (let i = 0; i < dataRowCount; i++) {
+    const rNum = 12 + i;
+    const isZebra = i % 2 === 1;
+    const sInTxt = isZebra ? 24 : 23;
+    const sInCur = isZebra ? 26 : 25;
+    const sOutTxt = isZebra ? 29 : 28;
+    const sOutCur = isZebra ? 31 : 30;
+
+    let left = '';
+    if (i < incomes.length) {
+      const ti = incomes[i];
+      left =
+        strCell(2, rNum, shortIndoDate(ti.date), sInTxt) +
+        strCell(3, rNum, ti.title || ti.note || 'Pemasukan', sInTxt) +
+        strCell(4, rNum, catMap.get(ti.categoryId) || ti.categoryId || 'Lainnya', sInTxt) +
+        strCell(5, rNum, ti.paymentMethod || walMap.get(ti.walletId) || '-', sInTxt) +
+        numCell(6, rNum, Number(ti.amount || 0), sInCur) +
+        strCell(7, rNum, 'Selesai', 27);
+    } else if (i === 0 && incomes.length === 0) {
+      left =
+        strCell(2, rNum, '-', sInTxt) +
+        strCell(3, rNum, 'Belum ada catatan pemasukan', sInTxt) +
+        strCell(4, rNum, '-', sInTxt) +
+        strCell(5, rNum, '-', sInTxt) +
+        numCell(6, rNum, 0, sInCur) +
+        strCell(7, rNum, '-', sInTxt);
+    } else {
+      left = blankRange(2, 7, rNum, sInTxt);
+    }
+
+    let right = '';
+    if (i < expenses.length) {
+      const te = expenses[i];
+      right =
+        strCell(9, rNum, shortIndoDate(te.date), sOutTxt) +
+        strCell(10, rNum, te.title || te.note || 'Pengeluaran', sOutTxt) +
+        strCell(11, rNum, catMap.get(te.categoryId) || te.categoryId || 'Lainnya', sOutTxt) +
+        strCell(12, rNum, te.paymentMethod || walMap.get(te.walletId) || '-', sOutTxt) +
+        numCell(13, rNum, Number(te.amount || 0), sOutCur) +
+        strCell(14, rNum, 'Lunas', 32);
+    } else if (i === 0 && expenses.length === 0) {
+      right =
+        strCell(9, rNum, '-', sOutTxt) +
+        strCell(10, rNum, 'Belum ada catatan pengeluaran', sOutTxt) +
+        strCell(11, rNum, '-', sOutTxt) +
+        strCell(12, rNum, '-', sOutTxt) +
+        numCell(13, rNum, 0, sOutCur) +
+        strCell(14, rNum, '-', sOutTxt);
+    } else {
+      right = blankRange(9, 14, rNum, sOutTxt);
+    }
+
+    rowsXml.push(
+      `<row r="${rNum}" ht="20" customHeight="1">${blankRange(1, 1, rNum, 33)}${left}${blankRange(8, 8, rNum, 33)}${right}${blankRange(15, 15, rNum, 33)}</row>`
+    );
+  }
+
+  const totalRow = 12 + dataRowCount;
+  merges.push(`B${totalRow}:E${totalRow}`, `I${totalRow}:L${totalRow}`);
+  rowsXml.push(
+    `<row r="${totalRow}" ht="23" customHeight="1">` +
+      blankRange(1, 1, totalRow, 33) +
+      strCell(2, totalRow, 'TOTAL PEMASUKAN', 27) + blankRange(3, 5, totalRow, 27) +
+      formulaCell(6, totalRow, `SUM(F12:F${totalRow - 1})`, totalIncome, 26) +
+      strCell(7, totalRow, `${incomes.length} item`, 27) +
+      blankRange(8, 8, totalRow, 33) +
+      strCell(9, totalRow, 'TOTAL PENGELUARAN', 32) + blankRange(10, 12, totalRow, 32) +
+      formulaCell(13, totalRow, `SUM(M12:M${totalRow - 1})`, totalExpense, 31) +
+      strCell(14, totalRow, `${expenses.length} item`, 32) +
+      blankRange(15, 15, totalRow, 33) +
+      `</row>`
+  );
+
+  const mergesXml = `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`;
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView showGridLines="0" workbookViewId="0"/>
+  </sheetViews>
+  <sheetFormatPr defaultRowHeight="18"/>
+  ${colsXml}
+  <sheetData>${rowsXml.join('')}</sheetData>
+  ${mergesXml}
+</worksheet>`;
 }
 
 export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
@@ -136,6 +445,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
   const sheets: SheetSpec[] = [
     {
       name: 'Transaksi',
+      headerStyleId: 1,
       headers: [
         'ID',
         'Tanggal',
@@ -170,6 +480,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Dompet',
+      headerStyleId: 7,
       headers: [
         'ID',
         'Nama_Dompet',
@@ -192,6 +503,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Target_Tabungan',
+      headerStyleId: 5,
       headers: [
         'ID',
         'Nama_Target',
@@ -214,6 +526,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Anggaran',
+      headerStyleId: 1,
       headers: ['ID', 'Kategori', 'Batas_Bulanan'],
       currencyCols: [3],
       rows: state.budgets.map((b) => [
@@ -224,6 +537,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Rutin',
+      headerStyleId: 1,
       headers: [
         'ID',
         'Judul',
@@ -252,6 +566,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Utang_Piutang',
+      headerStyleId: 6,
       headers: [
         'ID',
         'Jenis',
@@ -278,6 +593,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
     {
       name: 'Kategori',
+      headerStyleId: 8,
       headers: ['ID', 'Nama_Kategori', 'Tipe', 'Ikon', 'Warna'],
       rows: state.categories.map((c) => [
         c.id,
@@ -289,6 +605,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
     },
   ];
 
+  const allSheetNames = ['Dashboard Utama', ...sheets.map((s) => s.name)];
   const zip = new JSZip();
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -297,7 +614,7 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.styles+xml"/>
-  ${sheets
+  ${allSheetNames
     .map(
       (_, i) =>
         `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
@@ -313,10 +630,10 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    ${sheets
+    ${allSheetNames
       .map(
-        (s, i) =>
-          `<sheet name="${escapeXml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+        (name, i) =>
+          `<sheet name="${escapeXml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
       )
       .join('\n    ')}
   </sheets>
@@ -324,13 +641,13 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
 
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${sheets
+  ${allSheetNames
     .map(
       (_, i) =>
         `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
     )
     .join('\n  ')}
-  <Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId${allSheetNames.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
   zip.file('[Content_Types].xml', contentTypes);
@@ -339,8 +656,9 @@ export async function buildFinanceXlsxBlob(state: FinanceState): Promise<Blob> {
   zip.file('xl/_rels/workbook.xml.rels', workbookRels);
   zip.file('xl/styles.xml', buildStylesXml());
 
+  zip.file('xl/worksheets/sheet1.xml', buildDashboardWorksheetXml(state));
   sheets.forEach((spec, idx) => {
-    zip.file(`xl/worksheets/sheet${idx + 1}.xml`, buildWorksheetXml(spec));
+    zip.file(`xl/worksheets/sheet${idx + 2}.xml`, buildWorksheetXml(spec));
   });
 
   return zip.generateAsync({
@@ -425,7 +743,7 @@ export async function exportFinanceToExcel(
 
   return {
     fileName,
-    message: `File Excel 7 tab (${fileName}) berhasil diunduh.`,
+    message: `File Excel Dashboard + 7 tab (${fileName}) berhasil diunduh.`,
   };
 }
 

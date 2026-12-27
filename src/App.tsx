@@ -52,7 +52,6 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_MASTER_SHEETS_URL,
   DEFAULT_WALLETS,
-  DEMO_FINANCE_STATE,
 } from './data/defaultData';
 import {
   checkGitHubLatestRelease,
@@ -2795,21 +2794,6 @@ export function App() {
                       pinEnabled: prev.preferences.pinEnabled,
                       biometricEnabled: prev.preferences.biometricEnabled,
                     },
-                  };
-                })
-              }
-              onLoadDemo={() =>
-                setState((prev) => {
-                  try {
-                    localStorage.setItem('fq_safety_backup_v1', JSON.stringify(prev));
-                    setHasSafetyBackup(true);
-                  } catch {
-                    // Abaikan jika storage penuh
-                  }
-                  return {
-                    ...DEMO_FINANCE_STATE,
-                    syncConfig: prev.syncConfig,
-                    preferences: prev.preferences,
                   };
                 })
               }

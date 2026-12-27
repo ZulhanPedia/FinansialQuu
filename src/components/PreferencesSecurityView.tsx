@@ -17,6 +17,7 @@ import {
 import { exportFinanceToExcel, importFinanceFromExcel } from '../services/excelExporter';
 import { AppPreferences, FinanceState } from '../types/finance';
 import { ConfirmModal } from './ConfirmModal';
+import { CollapsibleSection } from './CollapsibleSection';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PreferencesSecurityViewProps {
@@ -26,7 +27,6 @@ interface PreferencesSecurityViewProps {
   onUpdatePreferences: (prefs: AppPreferences) => void;
   onRestoreJson: (nextState: FinanceState) => void;
   onResetEmpty: () => void;
-  onLoadDemo: () => void;
 }
 
 export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = ({
@@ -36,13 +36,12 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
   onUpdatePreferences,
   onRestoreJson,
   onResetEmpty,
-  onLoadDemo,
 }) => {
   const { preferences } = state;
   const [userName, setUserName] = useState(preferences.userName);
   const [newPin, setNewPin] = useState(preferences.pinCode);
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirmMode, setConfirmMode] = useState<'empty' | 'demo' | null>(null);
+  const [confirmResetEmpty, setConfirmResetEmpty] = useState(false);
   const [biometricHint, setBiometricHint] = useState<string>('');
   const [biometricSupported] = useState<boolean>(() => isBiometricBridgeSupported());
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -195,13 +194,13 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
       )}
 
       {/* Profile, Payday & PIN */}
-      <form
-        onSubmit={handleSaveProfile}
-        className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3"
+      <CollapsibleSection
+        title="Profil, Tanggal Awal Bulan & PIN"
+        subtitle="Nama, tanggal gajian, sidik jari & kode PIN"
+        icon={<Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+        defaultOpen={false}
       >
-        <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-          Profil, Tanggal Awal Bulan & PIN
-        </h2>
+        <form onSubmit={handleSaveProfile} className="space-y-3">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -360,18 +359,16 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
         >
           Simpan Perubahan
         </button>
-      </form>
+        </form>
+      </CollapsibleSection>
 
       {/* Theme */}
-      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-2.5">
-        <div>
-          <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-            Tema Tampilan
-          </h2>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Default mengikuti tema gelap/terang perangkat Anda.
-          </p>
-        </div>
+      <CollapsibleSection
+        title="Tema Tampilan"
+        subtitle="Ikuti sistem HP, terang, atau gelap"
+        icon={<Monitor className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
+        defaultOpen={false}
+      >
         <div className="grid grid-cols-3 gap-2 max-w-md">
           {([
             { id: 'system', label: 'Sistem HP', Icon: Monitor },
@@ -393,13 +390,15 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
             </button>
           ))}
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Backup & Reset */}
-      <section className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 p-4 space-y-3">
-        <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-          Simpan Cadangan &amp; Kelola Data
-        </h2>
+      <CollapsibleSection
+        title="Simpan Cadangan & Kelola Data"
+        subtitle="Backup JSON, Excel Dashboard, CSV & reset data"
+        icon={<FileSpreadsheet className="w-4 h-4 text-[#1B8A4B] dark:text-emerald-400" />}
+        defaultOpen={false}
+      >
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -446,7 +445,7 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
             className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-[#1B8A4B] dark:text-emerald-400 flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Unduh Excel (.xlsx) 7 Tab
+            Unduh Excel (.xlsx) Dashboard
           </button>
 
           <button
@@ -462,46 +461,26 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
         <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setConfirmMode('empty')}
+            onClick={() => setConfirmResetEmpty(true)}
             className="px-3 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Hapus Semua Catatan
           </button>
-          <button
-            type="button"
-            onClick={() => setConfirmMode('demo')}
-            className="px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold"
-          >
-            Isi Contoh Data
-          </button>
         </div>
-      </section>
+      </CollapsibleSection>
 
       <ConfirmModal
-        open={confirmMode !== null}
-        title={
-          confirmMode === 'empty'
-            ? 'Hapus Semua Catatan?'
-            : 'Isi Contoh Data?'
-        }
-        description={
-          confirmMode === 'empty'
-            ? 'Semua catatan pemasukan, pengeluaran, target tabungan, dan utang akan dikosongkan ke Rp 0.'
-            : 'Data saat ini akan diganti sementara dengan contoh transaksi supaya Anda bisa melihat contoh tampilan grafik.'
-        }
-        confirmLabel={confirmMode === 'empty' ? 'Ya, Hapus Semua' : 'Muat Contoh'}
-        destructive={confirmMode === 'empty'}
-        onCancel={() => setConfirmMode(null)}
+        open={confirmResetEmpty}
+        title="Hapus Semua Catatan?"
+        description="Semua catatan pemasukan, pengeluaran, target tabungan, dan utang akan dikosongkan ke Rp 0. Cadangan otomatis sementara akan disimpan sebelum dikosongkan."
+        confirmLabel="Ya, Hapus Semua"
+        destructive
+        onCancel={() => setConfirmResetEmpty(false)}
         onConfirm={() => {
-          if (confirmMode === 'empty') onResetEmpty();
-          if (confirmMode === 'demo') onLoadDemo();
-          setConfirmMode(null);
-          setNotice(
-            confirmMode === 'empty'
-              ? 'Semua catatan berhasil dikosongkan.'
-              : 'Contoh data berhasil dimuat.'
-          );
+          onResetEmpty();
+          setConfirmResetEmpty(false);
+          setNotice('Semua catatan berhasil dikosongkan.');
         }}
       />
     </div>

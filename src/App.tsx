@@ -458,11 +458,19 @@ export function App() {
     editing: null,
   });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const isLockConfigured = Boolean(
-    state.preferences.pinEnabled || state.preferences.biometricEnabled
-  );
+  const savedPinValid = /^\d{4,6}$/.test((state.preferences.pinCode || '').trim());
+  const isLockConfigured =
+    savedPinValid &&
+    Boolean(state.preferences.pinEnabled || state.preferences.biometricEnabled);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isLockConfigured);
   const backgroundedAtRef = useRef<number | null>(null);
+  const [hasSafetyBackup, setHasSafetyBackup] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem('fq_safety_backup_v1'));
+    } catch {
+      return false;
+    }
+  });
   const [isSyncing, setIsSyncing] = useState(false);
   const [autoSyncTick, setAutoSyncTick] = useState(0);
   const stateRef = useRef<FinanceState>(state);
@@ -918,9 +926,12 @@ export function App() {
       if (document.visibilityState === 'visible') {
         const bgAt = backgroundedAtRef.current;
         backgroundedAtRef.current = null;
-        const lockActive = Boolean(
-          stateRef.current.preferences.pinEnabled || stateRef.current.preferences.biometricEnabled
-        );
+        const pinOk = /^\d{4,6}$/.test((stateRef.current.preferences.pinCode || '').trim());
+        const lockActive =
+          pinOk &&
+          Boolean(
+            stateRef.current.preferences.pinEnabled || stateRef.current.preferences.biometricEnabled
+          );
         if (lockActive && bgAt !== null && Date.now() - bgAt >= 30_000) {
           setIsUnlocked(false);
         }
@@ -2735,26 +2746,64 @@ export function App() {
           {activeMenu === 'preferences' && (
             <PreferencesSecurityView
               state={state}
+              hasSafetyBackup={hasSafetyBackup}
+              onRestoreSafetyBackup={() => {
+                try {
+                  const raw = localStorage.getItem('fq_safety_backup_v1');
+                  if (!raw) return;
+                  const parsed = JSON.parse(raw) as FinanceState;
+                  if (Array.isArray(parsed.wallets) && Array.isArray(parsed.transactions)) {
+                    setState(parsed);
+                  }
+                } catch {
+                  // Abaikan jika gagal membaca backup
+                }
+              }}
               onUpdatePreferences={(prefs: AppPreferences) =>
                 setState((prev) => ({ ...prev, preferences: prefs }))
               }
               onRestoreJson={(nextState) => setState(nextState)}
               onResetEmpty={() =>
-                setState((prev) => ({
-                  ...CLEAN_INITIAL_STATE,
-                  syncConfig: prev.syncConfig,
-                  preferences: {
-                    ...CLEAN_INITIAL_STATE.preferences,
-                    userName: prev.preferences.userName,
-                    userEmail: prev.preferences.userEmail,
-                    username: prev.preferences.username,
-                    authHash: prev.preferences.authHash,
-                    isLoggedIn: prev.preferences.isLoggedIn,
-                    theme: prev.preferences.theme,
-                  },
-                }))
+                setState((prev) => {
+                  try {
+                    localStorage.setItem('fq_safety_backup_v1', JSON.stringify(prev));
+                    setHasSafetyBackup(true);
+                  } catch {
+                    // Abaikan jika storage penuh
+                  }
+                  return {
+                    ...CLEAN_INITIAL_STATE,
+                    syncConfig: prev.syncConfig,
+                    preferences: {
+                      ...CLEAN_INITIAL_STATE.preferences,
+                      userName: prev.preferences.userName,
+                      userEmail: prev.preferences.userEmail,
+                      username: prev.preferences.username,
+                      authHash: prev.preferences.authHash,
+                      isLoggedIn: prev.preferences.isLoggedIn,
+                      theme: prev.preferences.theme,
+                      pinCode: prev.preferences.pinCode,
+                      pinEnabled: prev.preferences.pinEnabled,
+                      biometricEnabled: prev.preferences.biometricEnabled,
+                    },
+                  };
+                })
               }
-              onLoadDemo={() => setState(DEMO_FINANCE_STATE)}
+              onLoadDemo={() =>
+                setState((prev) => {
+                  try {
+                    localStorage.setItem('fq_safety_backup_v1', JSON.stringify(prev));
+                    setHasSafetyBackup(true);
+                  } catch {
+                    // Abaikan jika storage penuh
+                  }
+                  return {
+                    ...DEMO_FINANCE_STATE,
+                    syncConfig: prev.syncConfig,
+                    preferences: prev.preferences,
+                  };
+                })
+              }
             />
           )}
           </div>

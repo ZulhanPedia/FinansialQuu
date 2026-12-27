@@ -25,9 +25,17 @@ function onOpen() {
   if (SERVER_MODE === 'master') {
     ui.addItem('Siapkan Tab Daftar User (Master)', 'ensureMasterSetup');
   } else {
-    ui.addItem('Siapkan Semua Tab Otomatis', 'ensureAllSheets');
+    ui.addItem('Siapkan Semua Tab & Dashboard', 'ensureAllSheets');
+    ui.addItem('Perbarui Dashboard Utama', 'refreshDashboardNow');
   }
   ui.addItem('Tes Koneksi AI (Gemini / ChatGPT / Claude)', 'tesKoneksiGemini').addToUi();
+}
+
+function refreshDashboardNow() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureAllSheets(ss);
+  var snapshot = readSnapshot(ss);
+  buildDashboardSheet(ss, snapshot);
 }
 
 function ensureMasterSetup() {
@@ -149,39 +157,59 @@ function ensureAllSheets(targetSs) {
     {
       name: 'Transaksi',
       headers: ['ID', 'Tanggal', 'Waktu', 'Tipe', 'Judul', 'Metode', 'ID_Kategori', 'Kategori', 'ID_Dompet', 'Dompet', 'ID_Tujuan', 'Dompet_Tujuan', 'Nominal', 'Catatan', 'Diperbarui', 'Rincian_Barang'],
-      currencyCols: [13]
+      currencyCols: [13],
+      headerColor: '#1E3A5F'
     },
     {
       name: 'Dompet',
       headers: ['ID', 'Nama_Dompet', 'Tipe', 'Saldo_Awal', 'Sembunyikan_Saldo_Utama', 'Warna', 'Catatan'],
-      currencyCols: [4]
+      currencyCols: [4],
+      headerColor: '#0D9488'
     },
     {
       name: 'Target_Tabungan',
       headers: ['ID', 'Nama_Target', 'Target_Nominal', 'Terkumpul', 'Tenggat', 'ID_Dompet', 'Warna', 'Catatan'],
-      currencyCols: [3, 4]
+      currencyCols: [3, 4],
+      headerColor: '#1B8A4B'
     },
     {
       name: 'Anggaran',
       headers: ['ID', 'ID_Kategori', 'Kategori', 'Batas_Bulanan'],
-      currencyCols: [4]
+      currencyCols: [4],
+      headerColor: '#1E3A5F'
     },
     {
       name: 'Rutin',
       headers: ['ID', 'Judul', 'Tipe', 'Nominal', 'ID_Kategori', 'ID_Dompet', 'Frekuensi', 'Tanggal_Jatuh_Tempo', 'Periode_Terakhir', 'Catatan'],
-      currencyCols: [4]
+      currencyCols: [4],
+      headerColor: '#1E3A5F'
     },
     {
       name: 'Utang_Piutang',
       headers: ['ID', 'Jenis', 'Nama_Pihak', 'Total_Nominal', 'Sudah_Dibayar', 'Jatuh_Tempo', 'ID_Dompet', 'Catatan'],
-      currencyCols: [4, 5]
+      currencyCols: [4, 5],
+      headerColor: '#DC2626'
     },
     {
       name: 'Kategori',
       headers: ['ID', 'Nama_Kategori', 'Tipe', 'Ikon', 'Warna'],
-      currencyCols: []
+      currencyCols: [],
+      headerColor: '#334155'
     }
   ];
+
+  // Siapkan tab Dashboard Utama di posisi pertama (tanpa grafik)
+  var dashSheet = ss.getSheetByName('Dashboard Utama');
+  if (!dashSheet) {
+    dashSheet = ss.insertSheet('Dashboard Utama', 0);
+    buildDashboardSheet(ss, { wallets: [], categories: [], transactions: [] });
+  } else {
+    try {
+      ss.setActiveSheet(dashSheet);
+      ss.moveActiveSheet(1);
+    } catch (mvErr) {}
+    applySheetProtection(dashSheet, 'Laporan Terkunci - FinansialQuu', false);
+  }
 
   specs.forEach(function(spec) {
     var sheet = ss.getSheetByName(spec.name);
@@ -191,9 +219,11 @@ function ensureAllSheets(targetSs) {
     if (sheet.getLastRow() === 0) {
       sheet.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
       var headerRange = sheet.getRange(1, 1, 1, spec.headers.length);
-      headerRange.setBackground('#2563EB');
+      headerRange.setBackground(spec.headerColor || '#1E3A5F');
       headerRange.setFontColor('#FFFFFF');
       headerRange.setFontWeight('bold');
+      headerRange.setVerticalAlignment('middle');
+      sheet.setRowHeight(1, 28);
       sheet.setFrozenRows(1);
     }
     spec.currencyCols.forEach(function(colIdx) {
@@ -1149,18 +1179,443 @@ function handleAppsScriptGeminiReceiptScan(body) {
   }, body.models);
 }
 
-function replaceSheetRows(sheet, headers, rows) {
+function shortIndoDate(isoDate) {
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var s = String(isoDate || '').slice(0, 10);
+  var parts = s.split('-');
+  if (parts.length !== 3) return s || '-';
+  var mIdx = parseInt(parts[1], 10) - 1;
+  var day = parts[2];
+  return day + ' ' + (months[mIdx] || parts[1]);
+}
+
+function buildProgressBarText(pct) {
+  var clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+  var total = 14;
+  var filled = Math.round((clamped / 100) * total);
+  var bar = '';
+  for (var i = 0; i < total; i++) {
+    bar += (i < filled ? '█' : '░');
+  }
+  return bar;
+}
+
+function buildDashboardSheet(ss, data) {
+  var dash = ss.getSheetByName('Dashboard Utama');
+  if (!dash) {
+    dash = ss.insertSheet('Dashboard Utama', 0);
+  }
+
+  // Hapus grafik lama jika ada (sesuai permintaan: laporan ringkas tanpa grafik)
+  try {
+    var existingCharts = dash.getCharts();
+    for (var ch = 0; ch < existingCharts.length; ch++) {
+      dash.removeChart(existingCharts[ch]);
+    }
+  } catch (chErr) {}
+
+  dash.clear();
+  dash.clearFormats();
+  dash.setHiddenGridlines(true);
+
+  var wallets = (data && data.wallets) ? data.wallets : [];
+  var categories = (data && data.categories) ? data.categories : [];
+  var transactions = (data && data.transactions) ? data.transactions : [];
+
+  var catMap = {};
+  categories.forEach(function(c) { catMap[c.id] = c.name; });
+  var walMap = {};
+  wallets.forEach(function(w) { walMap[w.id] = w.name; });
+
+  var totalInitial = 0;
+  wallets.forEach(function(w) { totalInitial += Number(w.initialBalance || 0); });
+
+  var incomes = [];
+  var expenses = [];
+  var totalIncome = 0;
+  var totalExpense = 0;
+
+  transactions.forEach(function(tx) {
+    var amt = Number(tx.amount || 0);
+    if (tx.type === 'income') {
+      totalIncome += amt;
+      incomes.push(tx);
+    } else if (tx.type === 'expense') {
+      totalExpense += amt;
+      expenses.push(tx);
+    }
+  });
+
+  incomes.sort(function(a, b) {
+    return String(b.date || '').localeCompare(String(a.date || '')) || String(b.time || '').localeCompare(String(a.time || ''));
+  });
+  expenses.sort(function(a, b) {
+    return String(b.date || '').localeCompare(String(a.date || '')) || String(b.time || '').localeCompare(String(a.time || ''));
+  });
+
+  var netFlow = totalIncome - totalExpense;
+  var endingBalance = totalInitial + netFlow;
+  var expensePct = totalIncome > 0 ? Math.min(999, (totalExpense / totalIncome) * 100) : 0;
+  var savingsPct = totalIncome > 0 ? Math.max(0, Math.min(100, (netFlow / totalIncome) * 100)) : 0;
+
+  var allDates = transactions.map(function(t) { return String(t.date || '').slice(0, 10); }).filter(Boolean).sort();
+  var monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  var now = new Date();
+  var periodeLabel = monthNames[now.getMonth()] + ' ' + now.getFullYear();
+  if (allDates.length > 0) {
+    var dFirst = allDates[0].split('-');
+    var dLast = allDates[allDates.length - 1].split('-');
+    if (dFirst.length === 3 && dLast.length === 3) {
+      var m1 = monthNames[Math.max(0, parseInt(dFirst[1], 10) - 1)] || dFirst[1];
+      var m2 = monthNames[Math.max(0, parseInt(dLast[1], 10) - 1)] || dLast[1];
+      periodeLabel = (dFirst[0] === dLast[0] && m1 === m2)
+        ? (m1 + ' ' + dFirst[0])
+        : (m1 + ' ' + dFirst[0] + ' - ' + m2 + ' ' + dLast[0]);
+    }
+  }
+  var updatedAt = Utilities.formatDate(now, TIMEZONE, 'dd/MM/yyyy HH:mm');
+
+  // Pastikan cukup kolom (A..O = 15 kolom) & baris
+  var dataRowCount = Math.max(incomes.length, expenses.length, 1);
+  var minRows = Math.max(24, 13 + dataRowCount + 2);
+  if (dash.getMaxColumns() < 15) {
+    dash.insertColumnsAfter(dash.getMaxColumns(), 15 - dash.getMaxColumns());
+  }
+  if (dash.getMaxRows() < minRows) {
+    dash.insertRowsAfter(dash.getMaxRows(), minRows - dash.getMaxRows());
+  }
+
+  // Lebar kolom presisi & ringkas (A margin | B..G Pemasukan | H jarak | I..N Pengeluaran | O margin)
+  var widths = [
+    18,  // A margin
+    88,  // B Tanggal (in)
+    190, // C Sumber / Keterangan (in)
+    115, // D Kategori (in)
+    96,  // E Metode (in)
+    120, // F Jumlah (in)
+    84,  // G Status (in)
+    24,  // H spacer tengah
+    88,  // I Tanggal (out)
+    190, // J Keterangan (out)
+    115, // K Kategori (out)
+    96,  // L Metode (out)
+    120, // M Jumlah (out)
+    84,  // N Status (out)
+    18   // O margin kanan
+  ];
+  for (var w = 0; w < widths.length; w++) {
+    dash.setColumnWidth(w + 1, widths[w]);
+  }
+
+  // Latar lembut bersih seluruh kanvas laporan
+  dash.getRange(1, 1, minRows, 15).setBackground('#F8FAFC').setFontFamily('Arial');
+  dash.setRowHeight(1, 14);
+  dash.setRowHeight(2, 34);
+  dash.setRowHeight(3, 22);
+  dash.setRowHeight(4, 14);
+  dash.setRowHeight(5, 10);
+  dash.setRowHeight(6, 22);
+  dash.setRowHeight(7, 36);
+  dash.setRowHeight(8, 22);
+  dash.setRowHeight(9, 18);
+  dash.setRowHeight(10, 26);
+  dash.setRowHeight(11, 28);
+
+  // Header Judul & Subjudul
+  dash.getRange('B2:N2').merge()
+    .setValue('LAPORAN KEUANGAN: PEMASUKAN & PENGELUARAN')
+    .setFontSize(16)
+    .setFontWeight('bold')
+    .setFontColor('#0F172A')
+    .setVerticalAlignment('middle');
+
+  dash.getRange('B3:N3').merge()
+    .setValue('Periode: ' + periodeLabel + '  |  Status: Berjalan  |  Diperbarui: ' + updatedAt)
+    .setFontSize(10)
+    .setFontColor('#64748B')
+    .setVerticalAlignment('middle');
+
+  // Helper kartu KPI bersih (tanpa grafik)
+  function renderKpiCard(startCol, accentColor, softBg, labelText, valueVal, valueFormat, subText, subColor) {
+    var cardRange = dash.getRange(5, startCol, 4, 3);
+    cardRange.setBackground('#FFFFFF');
+    cardRange.setBorder(true, true, true, true, false, false, '#E2E8F0', SpreadsheetApp.BorderStyle.SOLID);
+    cardRange.setBorder(null, true, null, null, false, false, accentColor, SpreadsheetApp.BorderStyle.SOLID_THICK);
+
+    dash.getRange(6, startCol, 1, 3).merge()
+      .setValue(labelText)
+      .setFontSize(9)
+      .setFontWeight('bold')
+      .setFontColor(accentColor)
+      .setVerticalAlignment('middle')
+      .setHorizontalAlignment('left');
+
+    var valCell = dash.getRange(7, startCol, 1, 3).merge()
+      .setValue(valueVal)
+      .setFontSize(17)
+      .setFontWeight('bold')
+      .setFontColor('#0F172A')
+      .setVerticalAlignment('middle')
+      .setHorizontalAlignment('left');
+    if (valueFormat) valCell.setNumberFormat(valueFormat);
+
+    dash.getRange(8, startCol, 1, 3).merge()
+      .setValue(subText)
+      .setFontSize(9)
+      .setFontWeight('bold')
+      .setFontColor(subColor || accentColor)
+      .setBackground(softBg)
+      .setVerticalAlignment('middle')
+      .setHorizontalAlignment('left');
+  }
+
+  // 4 Kartu KPI sejajar di bagian atas (B..D | E..G | I..K | L..N)
+  renderKpiCard(
+    2, '#1B8A4B', '#ECFDF5',
+    '  TOTAL PEMASUKAN',
+    totalIncome, CURRENCY_FMT,
+    '  ' + incomes.length + ' transaksi masuk tercatat',
+    '#15803D'
+  );
+  renderKpiCard(
+    5, '#DC2626', '#FEF2F2',
+    '  TOTAL PENGELUARAN',
+    totalExpense, CURRENCY_FMT,
+    '  ' + expensePct.toFixed(1) + '% dari total pemasukan',
+    '#B91C1C'
+  );
+  renderKpiCard(
+    9, '#1E3A5F', '#EFF6FF',
+    '  SALDO AKHIR (NET BALANCE)',
+    endingBalance, CURRENCY_FMT,
+    '  Selisih arus kas: ' + (netFlow >= 0 ? '+' : '-') + 'Rp ' + Math.abs(Math.round(netFlow)).toLocaleString('id-ID'),
+    netFlow >= 0 ? '#166534' : '#B91C1C'
+  );
+  renderKpiCard(
+    12, '#0D9488', '#F0FDFA',
+    '  PERSENTASE TABUNGAN',
+    savingsPct.toFixed(1) + '% Tersimpan', '',
+    '  ' + buildProgressBarText(savingsPct),
+    '#0F766E'
+  );
+
+  // Judul Bagian Tabel Kiri & Kanan
+  dash.getRange('B10:G10').merge()
+    .setValue('TABEL PEMASUKAN (INCOME)')
+    .setFontSize(11)
+    .setFontWeight('bold')
+    .setFontColor('#1B8A4B')
+    .setVerticalAlignment('middle');
+
+  dash.getRange('I10:N10').merge()
+    .setValue('TABEL PENGELUARAN (EXPENSES)')
+    .setFontSize(11)
+    .setFontWeight('bold')
+    .setFontColor('#DC2626')
+    .setVerticalAlignment('middle');
+
+  // Header Tabel Pemasukan (Hijau) & Pengeluaran (Merah)
+  var inHeaders = [['Tanggal', 'Sumber / Keterangan', 'Kategori', 'Metode', 'Jumlah (Rp)', 'Status']];
+  dash.getRange(11, 2, 1, 6).setValues(inHeaders)
+    .setBackground('#1B8A4B')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setVerticalAlignment('middle')
+    .setHorizontalAlignment('center');
+  dash.getRange(11, 3).setHorizontalAlignment('left');
+
+  var outHeaders = [['Tanggal', 'Keterangan', 'Kategori', 'Metode', 'Jumlah (Rp)', 'Status']];
+  dash.getRange(11, 9, 1, 6).setValues(outHeaders)
+    .setBackground('#DC2626')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setVerticalAlignment('middle')
+    .setHorizontalAlignment('center');
+  dash.getRange(11, 10).setHorizontalAlignment('left');
+
+  // Susun baris Pemasukan (batch cepat)
+  var inRows = [];
+  var inBgs = [];
+  var inFontColors = [];
+  for (var r = 0; r < dataRowCount; r++) {
+    var zebraIn = (r % 2 === 1) ? '#F2FAF5' : '#FFFFFF';
+    if (r < incomes.length) {
+      var ti = incomes[r];
+      var titleIn = ti.title || ti.note || 'Pemasukan';
+      var catIn = catMap[ti.categoryId] || ti.categoryId || 'Lainnya';
+      var metIn = ti.paymentMethod || walMap[ti.walletId] || '-';
+      inRows.push([shortIndoDate(ti.date), titleIn, catIn, metIn, Number(ti.amount || 0), 'Selesai']);
+      inBgs.push([zebraIn, zebraIn, '#EFF6FF', zebraIn, zebraIn, '#DCFCE7']);
+      inFontColors.push(['#334155', '#0F172A', '#1E40AF', '#475569', '#0F172A', '#166534']);
+    } else if (r === 0 && incomes.length === 0) {
+      inRows.push(['-', 'Belum ada catatan pemasukan', '-', '-', 0, '-']);
+      inBgs.push([zebraIn, zebraIn, zebraIn, zebraIn, zebraIn, zebraIn]);
+      inFontColors.push(['#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8']);
+    } else {
+      inRows.push(['', '', '', '', '', '']);
+      inBgs.push([zebraIn, zebraIn, zebraIn, zebraIn, zebraIn, zebraIn]);
+      inFontColors.push(['#334155', '#334155', '#334155', '#334155', '#334155', '#334155']);
+    }
+  }
+
+  var inDataRange = dash.getRange(12, 2, dataRowCount, 6);
+  inDataRange.setValues(inRows)
+    .setBackgrounds(inBgs)
+    .setFontColors(inFontColors)
+    .setFontSize(9)
+    .setVerticalAlignment('middle');
+  dash.getRange(12, 2, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 3, dataRowCount, 1).setHorizontalAlignment('left');
+  dash.getRange(12, 4, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 5, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 6, dataRowCount, 1).setHorizontalAlignment('right').setNumberFormat(CURRENCY_FMT);
+  dash.getRange(12, 7, dataRowCount, 1).setHorizontalAlignment('center').setFontWeight('bold');
+  inDataRange.setBorder(true, true, true, true, false, true, '#D1FAE5', SpreadsheetApp.BorderStyle.SOLID);
+
+  // Susun baris Pengeluaran (batch cepat)
+  var outRows = [];
+  var outBgs = [];
+  var outFontColors = [];
+  for (var r2 = 0; r2 < dataRowCount; r2++) {
+    var zebraOut = (r2 % 2 === 1) ? '#FEF4F4' : '#FFFFFF';
+    if (r2 < expenses.length) {
+      var te = expenses[r2];
+      var titleOut = te.title || te.note || 'Pengeluaran';
+      var catOut = catMap[te.categoryId] || te.categoryId || 'Lainnya';
+      var metOut = te.paymentMethod || walMap[te.walletId] || '-';
+      outRows.push([shortIndoDate(te.date), titleOut, catOut, metOut, Number(te.amount || 0), 'Lunas']);
+      outBgs.push([zebraOut, zebraOut, '#FFF1F2', zebraOut, zebraOut, '#FEE2E2']);
+      outFontColors.push(['#334155', '#0F172A', '#9F1239', '#475569', '#0F172A', '#991B1B']);
+    } else if (r2 === 0 && expenses.length === 0) {
+      outRows.push(['-', 'Belum ada catatan pengeluaran', '-', '-', 0, '-']);
+      outBgs.push([zebraOut, zebraOut, zebraOut, zebraOut, zebraOut, zebraOut]);
+      outFontColors.push(['#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8', '#94A3B8']);
+    } else {
+      outRows.push(['', '', '', '', '', '']);
+      outBgs.push([zebraOut, zebraOut, zebraOut, zebraOut, zebraOut, zebraOut]);
+      outFontColors.push(['#334155', '#334155', '#334155', '#334155', '#334155', '#334155']);
+    }
+  }
+
+  var outDataRange = dash.getRange(12, 9, dataRowCount, 6);
+  outDataRange.setValues(outRows)
+    .setBackgrounds(outBgs)
+    .setFontColors(outFontColors)
+    .setFontSize(9)
+    .setVerticalAlignment('middle');
+  dash.getRange(12, 9, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 10, dataRowCount, 1).setHorizontalAlignment('left');
+  dash.getRange(12, 11, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 12, dataRowCount, 1).setHorizontalAlignment('center');
+  dash.getRange(12, 13, dataRowCount, 1).setHorizontalAlignment('right').setNumberFormat(CURRENCY_FMT);
+  dash.getRange(12, 14, dataRowCount, 1).setHorizontalAlignment('center').setFontWeight('bold');
+  outDataRange.setBorder(true, true, true, true, false, true, '#FECACA', SpreadsheetApp.BorderStyle.SOLID);
+
+  dash.setRowHeights(12, dataRowCount, 24);
+
+  // Baris TOTAL bawah pada kedua tabel memakai formula langsung
+  var totalRow = 12 + dataRowCount;
+  dash.setRowHeight(totalRow, 28);
+
+  dash.getRange(totalRow, 2, 1, 4).merge()
+    .setValue('TOTAL PEMASUKAN')
+    .setBackground('#DCFCE7')
+    .setFontColor('#14532D')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setHorizontalAlignment('right')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 6)
+    .setFormula('=SUM(F12:F' + (totalRow - 1) + ')')
+    .setBackground('#DCFCE7')
+    .setFontColor('#14532D')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setNumberFormat(CURRENCY_FMT)
+    .setHorizontalAlignment('right')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 7)
+    .setValue(incomes.length + ' item')
+    .setBackground('#DCFCE7')
+    .setFontColor('#166534')
+    .setFontWeight('bold')
+    .setFontSize(8)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 2, 1, 6).setBorder(true, true, true, true, false, false, '#1B8A4B', SpreadsheetApp.BorderStyle.SOLID);
+
+  dash.getRange(totalRow, 9, 1, 4).merge()
+    .setValue('TOTAL PENGELUARAN')
+    .setBackground('#FEE2E2')
+    .setFontColor('#7F1D1D')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setHorizontalAlignment('right')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 13)
+    .setFormula('=SUM(M12:M' + (totalRow - 1) + ')')
+    .setBackground('#FEE2E2')
+    .setFontColor('#7F1D1D')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setNumberFormat(CURRENCY_FMT)
+    .setHorizontalAlignment('right')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 14)
+    .setValue(expenses.length + ' item')
+    .setBackground('#FEE2E2')
+    .setFontColor('#991B1B')
+    .setFontWeight('bold')
+    .setFontSize(8)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  dash.getRange(totalRow, 9, 1, 6).setBorder(true, true, true, true, false, false, '#DC2626', SpreadsheetApp.BorderStyle.SOLID);
+
+  // Kunci tab laporan per user
+  applySheetProtection(dash, 'Laporan Terkunci - FinansialQuu', false);
+  try {
+    ss.setActiveSheet(dash);
+    ss.moveActiveSheet(1);
+  } catch (mvErr) {}
+}
+
+function replaceSheetRows(sheet, headers, rows, headerColor, currencyCols) {
   sheet.clearContents();
   sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   var headerRange = sheet.getRange(1, 1, 1, headers.length);
-  headerRange.setBackground('#1B8A4B');
+  headerRange.setBackground(headerColor || '#1E3A5F');
   headerRange.setFontColor('#FFFFFF');
   headerRange.setFontWeight('bold');
+  headerRange.setFontSize(9);
+  headerRange.setVerticalAlignment('middle');
+  sheet.setRowHeight(1, 28);
   sheet.setFrozenRows(1);
 
   if (rows && rows.length > 0) {
-    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+    var bodyRange = sheet.getRange(2, 1, rows.length, headers.length);
+    bodyRange.setValues(rows);
+    bodyRange.setFontSize(9);
+    bodyRange.setVerticalAlignment('middle');
+    var bgs = [];
+    for (var i = 0; i < rows.length; i++) {
+      var bg = (i % 2 === 1) ? '#F8FAFC' : '#FFFFFF';
+      var rowBg = [];
+      for (var j = 0; j < headers.length; j++) {
+        rowBg.push(bg);
+      }
+      bgs.push(rowBg);
+    }
+    bodyRange.setBackgrounds(bgs);
+    bodyRange.setBorder(true, true, true, true, false, true, '#E2E8F0', SpreadsheetApp.BorderStyle.SOLID);
+    if (currencyCols && currencyCols.length > 0) {
+      currencyCols.forEach(function(colIdx) {
+        sheet.getRange(2, colIdx, rows.length, 1).setNumberFormat(CURRENCY_FMT);
+      });
+    }
   }
+  applySheetProtection(sheet, 'Tab Data Terkunci - FinansialQuu', false);
 }
 
 function writeSnapshot(ss, data) {
@@ -1191,7 +1646,9 @@ function writeSnapshot(ss, data) {
         tx.toWalletId || '', tx.toWalletId ? (walMap[tx.toWalletId] || tx.toWalletId) : '',
         Number(tx.amount || 0), tx.note || '', tx.updatedAt || '', itemsJson
       ];
-    })
+    }),
+    '#1E3A5F',
+    [13]
   );
 
   replaceSheetRows(
@@ -1199,7 +1656,9 @@ function writeSnapshot(ss, data) {
     ['ID', 'Nama_Dompet', 'Tipe', 'Saldo_Awal', 'Sembunyikan_Saldo_Utama', 'Warna', 'Catatan'],
     wallets.map(function(w) {
       return [w.id, w.name, w.type, Number(w.initialBalance || 0), Boolean(w.excludeFromSpendable), w.color || '#16A34A', w.note || ''];
-    })
+    }),
+    '#0D9488',
+    [4]
   );
 
   replaceSheetRows(
@@ -1207,7 +1666,9 @@ function writeSnapshot(ss, data) {
     ['ID', 'Nama_Target', 'Target_Nominal', 'Terkumpul', 'Tenggat', 'ID_Dompet', 'Warna', 'Catatan'],
     goals.map(function(g) {
       return [g.id, g.name, Number(g.targetAmount || 0), Number(g.currentAmount || 0), g.deadline || '', g.walletId || '', g.color || '#16A34A', g.note || ''];
-    })
+    }),
+    '#1B8A4B',
+    [3, 4]
   );
 
   replaceSheetRows(
@@ -1215,7 +1676,9 @@ function writeSnapshot(ss, data) {
     ['ID', 'ID_Kategori', 'Kategori', 'Batas_Bulanan'],
     budgets.map(function(b) {
       return [b.id, b.categoryId, catMap[b.categoryId] || b.categoryId, Number(b.limitAmount || 0)];
-    })
+    }),
+    '#1E3A5F',
+    [4]
   );
 
   replaceSheetRows(
@@ -1223,7 +1686,9 @@ function writeSnapshot(ss, data) {
     ['ID', 'Judul', 'Tipe', 'Nominal', 'ID_Kategori', 'ID_Dompet', 'Frekuensi', 'Tanggal_Jatuh_Tempo', 'Periode_Terakhir', 'Catatan'],
     recurring.map(function(r) {
       return [r.id, r.title, r.type, Number(r.amount || 0), r.categoryId, r.walletId, r.frequency, Number(r.dueDay || 1), r.lastLoggedPeriod || '', r.note || ''];
-    })
+    }),
+    '#1E3A5F',
+    [4]
   );
 
   replaceSheetRows(
@@ -1231,7 +1696,9 @@ function writeSnapshot(ss, data) {
     ['ID', 'Jenis', 'Nama_Pihak', 'Total_Nominal', 'Sudah_Dibayar', 'Jatuh_Tempo', 'ID_Dompet', 'Catatan'],
     debts.map(function(d) {
       return [d.id, d.kind, d.personName, Number(d.totalAmount || 0), Number(d.paidAmount || 0), d.dueDate || '', d.walletId || '', d.note || ''];
-    })
+    }),
+    '#DC2626',
+    [4, 5]
   );
 
   replaceSheetRows(
@@ -1239,8 +1706,13 @@ function writeSnapshot(ss, data) {
     ['ID', 'Nama_Kategori', 'Tipe', 'Ikon', 'Warna'],
     categories.map(function(c) {
       return [c.id, c.name, c.type, c.icon, c.color];
-    })
+    }),
+    '#334155',
+    []
   );
+
+  // Perbarui Dashboard Utama (ringkas, tanpa grafik, terkunci per user)
+  buildDashboardSheet(ss, data);
 }
 
 function sheetToObjects(sheet) {

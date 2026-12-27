@@ -14,13 +14,15 @@ import {
   checkBiometricAvailability,
   isBiometricBridgeSupported,
 } from '../services/biometricBridge';
-import { exportFinanceToExcel } from '../services/excelExporter';
+import { exportFinanceToExcel, importFinanceFromExcel } from '../services/excelExporter';
 import { AppPreferences, FinanceState } from '../types/finance';
 import { ConfirmModal } from './ConfirmModal';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PreferencesSecurityViewProps {
   state: FinanceState;
+  hasSafetyBackup?: boolean;
+  onRestoreSafetyBackup?: () => void;
   onUpdatePreferences: (prefs: AppPreferences) => void;
   onRestoreJson: (nextState: FinanceState) => void;
   onResetEmpty: () => void;
@@ -29,6 +31,8 @@ interface PreferencesSecurityViewProps {
 
 export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = ({
   state,
+  hasSafetyBackup = false,
+  onRestoreSafetyBackup,
   onUpdatePreferences,
   onRestoreJson,
   onResetEmpty,
@@ -53,19 +57,37 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
     };
   }, []);
 
+  const savedPinValid = /^\d{4,6}$/.test((preferences.pinCode || '').trim());
+
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedPin = newPin.replace(/\D/g, '').slice(0, 6);
-    if (preferences.pinEnabled && cleanedPin.length < 4) {
-      setNotice('PIN kunci aplikasi minimal 4 digit angka.');
+    if (cleanedPin.length === 0) {
+      const hadLocks = Boolean(preferences.pinEnabled || preferences.biometricEnabled);
+      onUpdatePreferences({
+        ...preferences,
+        userName: userName.trim() || preferences.userName,
+        pinCode: '',
+        pinEnabled: false,
+        biometricEnabled: false,
+      });
+      setNotice(
+        hadLocks
+          ? 'Kode PIN dihapus. Kunci Sidik Jari & PIN otomatis dinonaktifkan.'
+          : 'Preferensi profil disimpan.'
+      );
+      return;
+    }
+    if (cleanedPin.length < 4) {
+      setNotice('PIN kunci aplikasi minimal 4 digit angka (atau kosongkan untuk menonaktifkan kunci).');
       return;
     }
     onUpdatePreferences({
       ...preferences,
       userName: userName.trim() || preferences.userName,
-      pinCode: cleanedPin.length >= 4 ? cleanedPin : preferences.pinCode,
+      pinCode: cleanedPin,
     });
-    setNotice('Preferensi profil & keamanan disimpan.');
+    setNotice('Preferensi profil & Kode PIN disimpan. Sakelar Sidik Jari dan PIN siap digunakan.');
   };
 
   const handleExportJson = () => {
@@ -125,10 +147,21 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
     }
   };
 
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const isExcel =
+        file.name.toLowerCase().endsWith('.xlsx') ||
+        file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      if (isExcel) {
+        const restored = await importFinanceFromExcel(file, state);
+        onRestoreJson(restored);
+        setNotice(
+          `Data berhasil dipulihkan dari Excel (${restored.transactions.length} transaksi, ${restored.wallets.length} dompet).`
+        );
+        return;
+      }
       const text = await file.text();
       const parsed = JSON.parse(text) as FinanceState;
       if (!Array.isArray(parsed.wallets) || !Array.isArray(parsed.transactions)) {
@@ -137,8 +170,8 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
       }
       onRestoreJson(parsed);
       setNotice('Data berhasil dipulihkan dari file backup JSON.');
-    } catch {
-      setNotice('Gagal membaca file JSON.');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal membaca file cadangan.');
     } finally {
       e.target.value = '';
     }
@@ -225,7 +258,7 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
               </div>
             </div>
             <ToggleSwitch
-              checked={Boolean(preferences.biometricEnabled)}
+              checked={savedPinValid && Boolean(preferences.biometricEnabled)}
               ariaLabel="Kunci Sidik Jari dan Pola Layar HP"
               onChange={(nextChecked) => {
                 if (!nextChecked) {
@@ -234,6 +267,12 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
                     biometricEnabled: false,
                   });
                   setNotice('Kunci sidik jari & pola HP dinonaktifkan.');
+                  return;
+                }
+                if (!savedPinValid) {
+                  setNotice(
+                    'Atur dan simpan Kode PIN (4–6 digit) terlebih dahulu sebelum mengaktifkan Sidik Jari / Pola Layar HP.'
+                  );
                   return;
                 }
                 if (!biometricSupported) {
@@ -277,18 +316,18 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
               </div>
             </div>
             <ToggleSwitch
-              checked={preferences.pinEnabled}
+              checked={savedPinValid && preferences.pinEnabled}
               ariaLabel="Kunci Aplikasi dengan PIN"
               onChange={(nextChecked) => {
-                const cleanedPin = newPin.replace(/\D/g, '').slice(0, 6);
-                if (nextChecked && cleanedPin.length < 4) {
-                  setNotice('Isi kode PIN 4–6 digit terlebih dahulu sebelum mengaktifkan kunci aplikasi.');
+                if (nextChecked && !savedPinValid) {
+                  setNotice(
+                    'Atur dan simpan Kode PIN (4–6 digit) terlebih dahulu sebelum mengaktifkan Kunci Aplikasi.'
+                  );
                   return;
                 }
                 onUpdatePreferences({
                   ...preferences,
                   pinEnabled: nextChecked,
-                  pinCode: cleanedPin.length >= 4 ? cleanedPin : preferences.pinCode,
                 });
               }}
             />
@@ -303,9 +342,15 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
               inputMode="numeric"
               maxLength={6}
               value={newPin}
+              placeholder="Contoh: 1234"
               onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
               className="w-full max-w-xs h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-mono tracking-widest"
             />
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+              {savedPinValid
+                ? 'PIN tersimpan. Sakelar Sidik Jari dan Kunci PIN siap diaktifkan.'
+                : 'Wajib diisi dan tekan "Simpan Perubahan" sebelum mengaktifkan Sidik Jari atau Kunci PIN.'}
+            </p>
           </div>
         </div>
 
@@ -371,15 +416,29 @@ export const PreferencesSecurityView: React.FC<PreferencesSecurityViewProps> = (
             className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5"
           >
             <Upload className="w-3.5 h-3.5 text-blue-600" />
-            Kembalikan dari File
+            Kembalikan (JSON / Excel)
           </button>
           <input
             ref={fileInputRef}
             type="file"
-            accept="application/json"
-            onChange={handleImportJson}
+            accept=".json,.xlsx,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
+
+          {hasSafetyBackup && onRestoreSafetyBackup && (
+            <button
+              type="button"
+              onClick={() => {
+                onRestoreSafetyBackup();
+                setNotice('Data sebelumnya berhasil dikembalikan dari cadangan otomatis.');
+              }}
+              className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Kembalikan Data Sebelumnya
+            </button>
+          )}
 
           <button
             type="button"

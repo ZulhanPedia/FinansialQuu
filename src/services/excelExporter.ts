@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { FinanceState } from '../types/finance';
+import { CategoryIconName, FinanceState } from '../types/finance';
 import { computeWalletBalance } from '../utils/format';
 
 type CellValue = string | number | boolean | null | undefined;
@@ -481,3 +481,299 @@ export async function downloadAppsScriptCodeFile(
     message: `File ${fileName} berhasil diunduh. Buka file lalu salin isinya ke Kode.gs di Apps Script.`,
   };
 }
+
+function xmlColLettersToIndex(cellRef: string): number {
+  const letters = (cellRef || '').replace(/\d+/g, '').toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return Math.max(0, col - 1);
+}
+
+function parseWorksheetRows(
+  xmlText: string,
+  sharedStrings: string[]
+): string[][] {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const rowNodes = Array.from(doc.getElementsByTagName('row'));
+  const rows: string[][] = [];
+
+  for (const rowNode of rowNodes) {
+    const rowArr: string[] = [];
+    const cellNodes = Array.from(rowNode.getElementsByTagName('c'));
+    for (const c of cellNodes) {
+      const ref = c.getAttribute('r') || '';
+      const colIdx = ref ? xmlColLettersToIndex(ref) : rowArr.length;
+      const cellType = c.getAttribute('t') || '';
+      let value = '';
+
+      if (cellType === 'inlineStr') {
+        const tNodes = Array.from(c.getElementsByTagName('t'));
+        value = tNodes.map((n) => n.textContent || '').join('');
+      } else if (cellType === 's') {
+        const vNode = c.getElementsByTagName('v')[0];
+        const idx = parseInt(vNode?.textContent || '', 10);
+        value = Number.isFinite(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : '';
+      } else if (cellType === 'str' || cellType === 'b') {
+        const vNode = c.getElementsByTagName('v')[0];
+        value = vNode?.textContent || '';
+      } else {
+        const vNode = c.getElementsByTagName('v')[0];
+        value = vNode?.textContent || '';
+      }
+
+      while (rowArr.length <= colIdx) rowArr.push('');
+      rowArr[colIdx] = value.trim();
+    }
+    if (rowArr.some((cell) => cell !== '')) {
+      rows.push(rowArr);
+    }
+  }
+  return rows;
+}
+
+function rowsToRecords(rows: string[][]): Array<Record<string, string>> {
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.trim());
+  return rows.slice(1).map((r) => {
+    const rec: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      if (h) rec[h] = (r[idx] || '').trim();
+    });
+    return rec;
+  });
+}
+
+function parseExcelNumber(raw: string): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/rp/gi, '').replace(/\s+/g, '').replace(/,/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parseBoolIndo(raw: string): boolean {
+  const s = (raw || '').trim().toLowerCase();
+  return s === 'ya' || s === 'true' || s === '1';
+}
+
+export async function importFinanceFromExcel(
+  file: File,
+  fallbackState: FinanceState
+): Promise<FinanceState> {
+  const buf = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buf);
+
+  const sharedStrings: string[] = [];
+  const ssFile = zip.file('xl/sharedStrings.xml');
+  if (ssFile) {
+    const ssXml = await ssFile.async('text');
+    const ssDoc = new DOMParser().parseFromString(ssXml, 'application/xml');
+    const siNodes = Array.from(ssDoc.getElementsByTagName('si'));
+    for (const si of siNodes) {
+      const tNodes = Array.from(si.getElementsByTagName('t'));
+      sharedStrings.push(tNodes.map((n) => n.textContent || '').join(''));
+    }
+  }
+
+  const wbFile = zip.file('xl/workbook.xml');
+  const relsFile = zip.file('xl/_rels/workbook.xml.rels');
+  if (!wbFile || !relsFile) {
+    throw new Error('Struktur file Excel (.xlsx) tidak valid.');
+  }
+
+  const wbDoc = new DOMParser().parseFromString(await wbFile.async('text'), 'application/xml');
+  const relsDoc = new DOMParser().parseFromString(await relsFile.async('text'), 'application/xml');
+
+  const relMap = new Map<string, string>();
+  for (const rel of Array.from(relsDoc.getElementsByTagName('Relationship'))) {
+    const id = rel.getAttribute('Id') || '';
+    const target = rel.getAttribute('Target') || '';
+    if (id && target) {
+      const normalized = target.startsWith('/') ? target.slice(1) : target.startsWith('xl/') ? target : `xl/${target}`;
+      relMap.set(id, normalized);
+    }
+  }
+
+  const sheetRecords = new Map<string, Array<Record<string, string>>>();
+  for (const sheetEl of Array.from(wbDoc.getElementsByTagName('sheet'))) {
+    const name = (sheetEl.getAttribute('name') || '').trim();
+    const rId = sheetEl.getAttribute('r:id') || sheetEl.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || '';
+    const targetPath = relMap.get(rId);
+    if (!name || !targetPath) continue;
+    const f = zip.file(targetPath);
+    if (!f) continue;
+    const xml = await f.async('text');
+    sheetRecords.set(name, rowsToRecords(parseWorksheetRows(xml, sharedStrings)));
+  }
+
+  if (!sheetRecords.has('Transaksi') && !sheetRecords.has('Dompet')) {
+    throw new Error('File Excel ini tidak memiliki tab Transaksi atau Dompet FinansialQuu.');
+  }
+
+  const rawCategories = sheetRecords.get('Kategori') || [];
+  const categories =
+    rawCategories.length > 0
+      ? rawCategories
+          .filter((r) => r.ID || r.Nama_Kategori)
+          .map((r, i) => ({
+            id: r.ID || `cat_xl_${i + 1}`,
+            name: r.Nama_Kategori || 'Lainnya',
+            type: (r.Tipe || '').toLowerCase().includes('masuk') || (r.Tipe || '').toLowerCase() === 'income'
+              ? ('income' as const)
+              : ('expense' as const),
+            icon: (r.Ikon || 'coins') as CategoryIconName,
+            color: r.Warna || '#16A34A',
+          }))
+      : fallbackState.categories;
+
+  const catByName = new Map<string, string>();
+  const catById = new Set<string>();
+  categories.forEach((c) => {
+    catByName.set(c.name.toLowerCase(), c.id);
+    catById.add(c.id);
+  });
+  const resolveCatId = (raw: string, txType: 'income' | 'expense' | 'transfer'): string => {
+    if (!raw) return txType === 'transfer' ? 'transfer' : '';
+    if (catById.has(raw)) return raw;
+    return catByName.get(raw.toLowerCase()) || raw;
+  };
+
+  const rawWallets = sheetRecords.get('Dompet') || [];
+  const wallets =
+    rawWallets.length > 0
+      ? rawWallets
+          .filter((r) => r.ID || r.Nama_Dompet)
+          .map((r, i) => {
+            const t = (r.Tipe || 'cash').toLowerCase();
+            const type: 'cash' | 'bank' | 'ewallet' | 'savings' =
+              t === 'bank' || t === 'ewallet' || t === 'savings' ? t : 'cash';
+            return {
+              id: r.ID || `wal_xl_${i + 1}`,
+              name: r.Nama_Dompet || `Dompet ${i + 1}`,
+              type,
+              initialBalance: Math.round(parseExcelNumber(r.Saldo_Awal || '0')),
+              excludeFromSpendable: parseBoolIndo(r.Sembunyikan_Saldo_Utama || ''),
+              color: r.Warna || '#16A34A',
+              note: r.Catatan || '',
+            };
+          })
+      : fallbackState.wallets;
+
+  const walByName = new Map<string, string>();
+  const walById = new Set<string>();
+  wallets.forEach((w) => {
+    walByName.set(w.name.toLowerCase(), w.id);
+    walById.add(w.id);
+  });
+  const resolveWalId = (raw: string): string => {
+    if (!raw) return '';
+    if (walById.has(raw)) return raw;
+    return walByName.get(raw.toLowerCase()) || raw;
+  };
+
+  const rawTx = sheetRecords.get('Transaksi') || [];
+  const transactions = rawTx
+    .filter((r) => parseExcelNumber(r.Nominal || '0') > 0)
+    .map((r, i) => {
+      const tLower = (r.Tipe || '').toLowerCase();
+      const type: 'income' | 'expense' | 'transfer' =
+        tLower.includes('masuk') || tLower === 'income'
+          ? 'income'
+          : tLower.includes('transfer')
+            ? 'transfer'
+            : 'expense';
+      const toWalRaw = r.Dompet_Tujuan || r.Tujuan || r.ID_Tujuan || '';
+      const walRaw = r.Dompet || r.ID_Dompet || '';
+      const catRaw = r.Kategori || r.ID_Kategori || '';
+      return {
+        id: r.ID || `tx_xl_${Date.now()}_${i}`,
+        date: (r.Tanggal || new Date().toISOString().slice(0, 10)).slice(0, 10),
+        time: (r.Waktu || '00:00').slice(0, 5),
+        type,
+        title: r.Judul || undefined,
+        paymentMethod: r.Metode || undefined,
+        categoryId: resolveCatId(catRaw, type),
+        walletId: resolveWalId(walRaw) || wallets[0]?.id || '',
+        toWalletId: toWalRaw ? resolveWalId(toWalRaw) : undefined,
+        amount: Math.round(parseExcelNumber(r.Nominal || '0')),
+        note: r.Catatan || '',
+        syncStatus: 'pending' as const,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+  const rawGoals = sheetRecords.get('Target_Tabungan') || [];
+  const goals = rawGoals
+    .filter((r) => r.ID || r.Nama_Target)
+    .map((r, i) => ({
+      id: r.ID || `goal_xl_${i + 1}`,
+      name: r.Nama_Target || `Target ${i + 1}`,
+      targetAmount: Math.round(parseExcelNumber(r.Target_Nominal || '0')),
+      currentAmount: Math.round(parseExcelNumber(r.Terkumpul || '0')),
+      deadline: (r.Tenggat || '').slice(0, 10),
+      walletId: resolveWalId(r.Dompet || r.ID_Dompet || ''),
+      color: '#16A34A',
+      note: r.Catatan || '',
+      deposits: [],
+    }));
+
+  const rawBudgets = sheetRecords.get('Anggaran') || [];
+  const budgets = rawBudgets
+    .filter((r) => r.ID || r.Kategori || r.ID_Kategori)
+    .map((r, i) => ({
+      id: r.ID || `bdg_xl_${i + 1}`,
+      categoryId: resolveCatId(r.Kategori || r.ID_Kategori || '', 'expense'),
+      limitAmount: Math.round(parseExcelNumber(r.Batas_Bulanan || '0')),
+    }));
+
+  const rawRecurring = sheetRecords.get('Rutin') || [];
+  const recurring = rawRecurring
+    .filter((r) => r.ID || r.Judul)
+    .map((r, i) => {
+      const tLower = (r.Tipe || '').toLowerCase();
+      const type: 'income' | 'expense' =
+        tLower.includes('masuk') || tLower === 'income' ? 'income' : 'expense';
+      return {
+        id: r.ID || `rec_xl_${i + 1}`,
+        title: r.Judul || `Jadwal ${i + 1}`,
+        type,
+        amount: Math.round(parseExcelNumber(r.Nominal || '0')),
+        categoryId: resolveCatId(r.Kategori || r.ID_Kategori || '', type),
+        walletId: resolveWalId(r.Dompet || r.ID_Dompet || '') || wallets[0]?.id || '',
+        frequency: 'monthly' as const,
+        dueDay: Math.min(28, Math.max(1, Math.round(parseExcelNumber(r.Tanggal_Jatuh_Tempo || '1')))),
+        lastLoggedPeriod: r.Periode_Terakhir || '',
+        note: r.Catatan || '',
+      };
+    });
+
+  const rawDebts = sheetRecords.get('Utang_Piutang') || [];
+  const debts = rawDebts
+    .filter((r) => r.ID || r.Nama_Pihak)
+    .map((r, i) => ({
+      id: r.ID || `debt_xl_${i + 1}`,
+      kind: (r.Jenis || '').toLowerCase().includes('piutang') || (r.Jenis || '').toLowerCase() === 'receivable'
+        ? ('receivable' as const)
+        : ('debt' as const),
+      personName: r.Nama_Pihak || `Pihak ${i + 1}`,
+      totalAmount: Math.round(parseExcelNumber(r.Total_Nominal || '0')),
+      paidAmount: Math.round(parseExcelNumber(r.Sudah_Dibayar || '0')),
+      dueDate: (r.Jatuh_Tempo || '').slice(0, 10),
+      walletId: resolveWalId(r.Dompet || r.ID_Dompet || ''),
+      note: r.Catatan || '',
+      payments: [],
+    }));
+
+  return {
+    ...fallbackState,
+    wallets,
+    categories,
+    transactions,
+    goals,
+    budgets,
+    recurring,
+    debts,
+  };
+}
+

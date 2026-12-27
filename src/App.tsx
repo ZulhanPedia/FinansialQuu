@@ -1938,7 +1938,16 @@ export function App() {
                 };
               });
               setIsUnlocked(true);
-              if (payload.fromCloudLogin && resolveEffectiveEndpoint(nextSyncConfig).isConfigured) {
+              const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+              const looksLikeDemo =
+                state.transactions.some((t) => t.id === 'tx_1' || t.id === 'tx_2') &&
+                state.wallets.some((w) => w.id === 'w_bca' || w.id === 'w_cash');
+              if (
+                payload.fromCloudLogin &&
+                isOnlineNow &&
+                resolveEffectiveEndpoint(nextSyncConfig).isConfigured &&
+                (state.syncQueue.length === 0 || looksLikeDemo)
+              ) {
                 showToast(`Selamat datang kembali, ${payload.userName}! Mengambil data dari Spreadsheet...`);
                 void handlePullSync(nextSyncConfig, nextPrefs);
                 return;

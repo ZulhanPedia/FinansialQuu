@@ -231,6 +231,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             userEmail: resolvedEmail || matched.displayIdentifier,
             username: resolvedUsername,
             authHash: matched.passwordHash,
+            fromCloudLogin: true,
           });
           return;
         }

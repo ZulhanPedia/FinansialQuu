@@ -45,13 +45,40 @@ export interface NotificationDecisionLog {
   reason: string;
 }
 
+export interface NotificationListenerStats {
+  queueCount: number;
+  blockedCount: number;
+  serviceConnected: boolean;
+  totalSeen: number;
+  totalQueued: number;
+  lastSeenAt: string;
+  lastSeenApp: string;
+  lastSeenStatus: string;
+}
+
 interface NativeNotificationPlugin {
-  isEnabled?: () => Promise<{ enabled?: boolean }>;
+  isEnabled?: () => Promise<{ enabled?: boolean; serviceConnected?: boolean }>;
   openSettings?: () => Promise<void>;
   getInstalledApps?: () => Promise<{ appsJson?: string }>;
-  saveConfig?: (opts: { enabled: boolean; allowedAppsJson: string }) => Promise<{ ok?: boolean }>;
+  saveConfig?: (opts: { enabled: boolean; allowedAppsJson: string }) => Promise<{ ok?: boolean; serviceConnected?: boolean }>;
+  scanActiveNotifications?: () => Promise<{
+    ok?: boolean;
+    hasAccess?: boolean;
+    serviceConnected?: boolean;
+    scannedCount?: number;
+    queuedCount?: number;
+  }>;
   consumePendingNotifications?: () => Promise<{ notificationsJson?: string; blockedCount?: number }>;
-  getStats?: () => Promise<{ queueCount?: number; blockedCount?: number }>;
+  getStats?: () => Promise<{
+    queueCount?: number;
+    blockedCount?: number;
+    serviceConnected?: boolean;
+    totalSeen?: number;
+    totalQueued?: number;
+    lastSeenAt?: string;
+    lastSeenApp?: string;
+    lastSeenStatus?: string;
+  }>;
 }
 
 interface CapacitorNotifWindow {
@@ -231,6 +258,63 @@ export async function openNotificationListenerSettings(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function scanActiveNativeNotifications(): Promise<{
+  ok: boolean;
+  hasAccess: boolean;
+  serviceConnected: boolean;
+  scannedCount: number;
+  queuedCount: number;
+}> {
+  const plugin = getNotificationPlugin();
+  if (!plugin?.scanActiveNotifications) {
+    return {
+      ok: false,
+      hasAccess: false,
+      serviceConnected: false,
+      scannedCount: 0,
+      queuedCount: 0,
+    };
+  }
+  try {
+    const res = await plugin.scanActiveNotifications();
+    return {
+      ok: Boolean(res?.ok),
+      hasAccess: Boolean(res?.hasAccess),
+      serviceConnected: Boolean(res?.serviceConnected),
+      scannedCount: Number(res?.scannedCount || 0) || 0,
+      queuedCount: Number(res?.queuedCount || 0) || 0,
+    };
+  } catch {
+    return {
+      ok: false,
+      hasAccess: false,
+      serviceConnected: false,
+      scannedCount: 0,
+      queuedCount: 0,
+    };
+  }
+}
+
+export async function getNotificationListenerStats(): Promise<NotificationListenerStats | null> {
+  const plugin = getNotificationPlugin();
+  if (!plugin?.getStats) return null;
+  try {
+    const res = await plugin.getStats();
+    return {
+      queueCount: Number(res?.queueCount || 0) || 0,
+      blockedCount: Number(res?.blockedCount || 0) || 0,
+      serviceConnected: Boolean(res?.serviceConnected),
+      totalSeen: Number(res?.totalSeen || 0) || 0,
+      totalQueued: Number(res?.totalQueued || 0) || 0,
+      lastSeenAt: String(res?.lastSeenAt || ''),
+      lastSeenApp: String(res?.lastSeenApp || ''),
+      lastSeenStatus: String(res?.lastSeenStatus || ''),
+    };
+  } catch {
+    return null;
   }
 }
 

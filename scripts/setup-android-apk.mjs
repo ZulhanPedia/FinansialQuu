@@ -1275,6 +1275,14 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     public static final String KEY_PENDING_NOTIFS = "pending_notifs_json";
     public static final String KEY_RECENT_HASHES = "recent_hashes_json";
     public static final String KEY_BLOCKED_COUNT = "blocked_count";
+    public static final String KEY_SERVICE_CONNECTED = "service_connected";
+    public static final String KEY_TOTAL_SEEN = "total_seen";
+    public static final String KEY_TOTAL_QUEUED = "total_queued";
+    public static final String KEY_LAST_SEEN_AT = "last_seen_at";
+    public static final String KEY_LAST_SEEN_APP = "last_seen_app";
+    public static final String KEY_LAST_SEEN_STATUS = "last_seen_status";
+
+    private static volatile FinansialQuuNotificationListener activeInstance = null;
 
     private static final Pattern OTP_RE = Pattern.compile(
         "(?i)\\\\b(?:otp|kode\\\\s+verifikasi|verification\\\\s+code|kode\\\\s+rahasia|kode\\\\s+keamanan|mpin|cvv|password|passcode|kata\\\\s+sandi|jangan\\\\s+berikan|jangan\\\\s+bagikan|do\\\\s+not\\\\s+share)\\\\b"
@@ -1282,26 +1290,121 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     private static final Pattern HAS_DIGIT_RE = Pattern.compile("\\\\d");
     private static final Pattern MASK_ACCOUNT_RE = Pattern.compile("\\\\b\\\\d{4,}(\\\\d{4})\\\\b");
 
+    public static FinansialQuuNotificationListener getActiveInstance() {
+        return activeInstance;
+    }
+
+    public static boolean isConnected() {
+        return activeInstance != null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        activeInstance = this;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SERVICE_CONNECTED, false)
+                .apply();
+        } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        activeInstance = this;
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SERVICE_CONNECTED, true)
+                .apply();
+        } catch (Exception ignored) {}
+        scanAllActive();
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SERVICE_CONNECTED, false)
+                .apply();
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (sbn == null || sbn.getNotification() == null) return;
+        processStatusBarNotification(sbn, false);
+    }
+
+    public int[] scanAllActive() {
+        int scanned = 0;
+        int queued = 0;
+        try {
+            StatusBarNotification[] actives = getActiveNotifications();
+            if (actives != null) {
+                for (StatusBarNotification sbn : actives) {
+                    scanned++;
+                    if (processStatusBarNotification(sbn, true)) {
+                        queued++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // SecurityException or OEM limitation
+        }
+        return new int[] { scanned, queued };
+    }
+
+    private void recordDiagnostic(SharedPreferences prefs, String appLabel, String statusReason, boolean countSeen, boolean countQueued) {
+        try {
+            SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+            SharedPreferences.Editor ed = prefs.edit();
+            if (countSeen) {
+                ed.putInt(KEY_TOTAL_SEEN, prefs.getInt(KEY_TOTAL_SEEN, 0) + 1);
+            }
+            if (countQueued) {
+                ed.putInt(KEY_TOTAL_QUEUED, prefs.getInt(KEY_TOTAL_QUEUED, 0) + 1);
+            }
+            ed.putString(KEY_LAST_SEEN_AT, isoFmt.format(new Date()));
+            ed.putString(KEY_LAST_SEEN_APP, appLabel != null ? appLabel : "");
+            ed.putString(KEY_LAST_SEEN_STATUS, statusReason != null ? statusReason : "");
+            ed.apply();
+        } catch (Exception ignored) {}
+    }
+
+    private boolean processStatusBarNotification(StatusBarNotification sbn, boolean fromActiveScan) {
+        if (sbn == null || sbn.getNotification() == null) return false;
         String pkg = sbn.getPackageName();
-        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return;
+        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return false;
 
         Notification n = sbn.getNotification();
-        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
+        if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return false;
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!prefs.getBoolean(KEY_ENABLED, false)) return;
+        if (!prefs.getBoolean(KEY_ENABLED, false)) return false;
 
         JSONObject allowedObj;
         try {
             allowedObj = new JSONObject(prefs.getString(KEY_ALLOWED_APPS, "{}"));
         } catch (Exception ex) {
-            return;
+            return false;
         }
-        if (!allowedObj.has(pkg)) return;
+        if (!allowedObj.has(pkg)) return false;
 
         JSONObject appCfg = allowedObj.optJSONObject(pkg);
         String appName = appCfg != null ? appCfg.optString("appName", pkg) : pkg;
@@ -1309,34 +1412,72 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
         String walletName = appCfg != null ? appCfg.optString("walletName", "") : "";
 
         Bundle extras = n.extras;
-        if (extras == null) return;
+        if (extras == null) {
+            recordDiagnostic(prefs, appName, "Isi notifikasi kosong", true, false);
+            return false;
+        }
+
         CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
+        CharSequence titleBigCs = extras.getCharSequence(Notification.EXTRA_TITLE_BIG);
         CharSequence textCs = extras.getCharSequence(Notification.EXTRA_TEXT);
         CharSequence bigCs = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+        CharSequence subCs = extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
+        CharSequence[] linesCs = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
 
         String title = titleCs != null ? titleCs.toString().trim() : "";
+        String titleBig = titleBigCs != null ? titleBigCs.toString().trim() : "";
+        if (titleBig.length() > title.length()) title = titleBig;
+
         String shortText = textCs != null ? textCs.toString().trim() : "";
         String bigText = bigCs != null ? bigCs.toString().trim() : "";
         String text = bigText.length() > shortText.length() ? bigText : shortText;
 
+        if (linesCs != null && linesCs.length > 0) {
+            StringBuilder sb = new StringBuilder();
+            for (CharSequence ln : linesCs) {
+                if (ln != null) {
+                    String s = ln.toString().trim();
+                    if (!s.isEmpty()) {
+                        if (sb.length() > 0) sb.append(" | ");
+                        sb.append(s);
+                    }
+                }
+            }
+            if (sb.length() > text.length()) {
+                text = sb.toString();
+            }
+        }
+
+        if (text.isEmpty() && subCs != null) {
+            text = subCs.toString().trim();
+        }
+
         String combined = (title + " " + text).trim();
-        if (combined.isEmpty()) return;
+        if (combined.isEmpty()) return false;
+
+        // Skip empty/generic group summaries that hold no digits
+        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0 && !HAS_DIGIT_RE.matcher(combined).find()) {
+            return false;
+        }
 
         // Local security filter: drop OTP/PIN/CVV/password immediately (never stored!)
         if (OTP_RE.matcher(combined).find()) {
             int blocked = prefs.getInt(KEY_BLOCKED_COUNT, 0) + 1;
             prefs.edit().putInt(KEY_BLOCKED_COUNT, blocked).apply();
-            return;
+            recordDiagnostic(prefs, appName, "Diblokir lokal (OTP/PIN/keamanan)", true, false);
+            return false;
         }
 
         // Require at least one digit (skip pure text promos/greetings)
         if (!HAS_DIGIT_RE.matcher(combined).find()) {
-            return;
+            recordDiagnostic(prefs, appName, "Diabaikan (tanpa angka/nominal)", true, false);
+            return false;
         }
 
-        // Deduplicate identical notifications within 120 seconds
+        // Deduplicate identical notifications within 10 minutes
         long nowMs = System.currentTimeMillis();
-        String sig = String.valueOf((pkg + "|" + title + "|" + text).hashCode());
+        long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : nowMs;
+        String sig = String.valueOf((pkg + "|" + postTime + "|" + title + "|" + text).hashCode());
         try {
             JSONObject hashes = new JSONObject(prefs.getString(KEY_RECENT_HASHES, "{}"));
             JSONObject cleanedHashes = new JSONObject();
@@ -1344,11 +1485,11 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
             while (keys.hasNext()) {
                 String k = keys.next();
                 long ts = hashes.optLong(k, 0L);
-                if (nowMs - ts < 120000L) {
+                if (nowMs - ts < 600000L) {
                     cleanedHashes.put(k, ts);
                 }
             }
-            if (cleanedHashes.has(sig)) return;
+            if (cleanedHashes.has(sig)) return false;
             cleanedHashes.put(sig, nowMs);
 
             String maskedTitle = MASK_ACCOUNT_RE.matcher(title).replaceAll("****$1");
@@ -1365,7 +1506,7 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
             item.put("walletName", walletName);
             item.put("title", maskedTitle.length() > 200 ? maskedTitle.substring(0, 200) : maskedTitle);
             item.put("text", maskedText.length() > 600 ? maskedText.substring(0, 600) : maskedText);
-            item.put("postedAt", isoFmt.format(new Date(sbn.getPostTime() > 0 ? sbn.getPostTime() : nowMs)));
+            item.put("postedAt", isoFmt.format(new Date(postTime)));
 
             JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
             JSONArray nextArr = new JSONArray();
@@ -1378,9 +1519,19 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
             prefs.edit()
                 .putString(KEY_PENDING_NOTIFS, nextArr.toString())
                 .putString(KEY_RECENT_HASHES, cleanedHashes.toString())
-                .apply();
+                .commit();
+
+            recordDiagnostic(
+                prefs,
+                appName,
+                fromActiveScan ? "Terbaca dari status bar → antre AI" : "Masuk antrean AI",
+                true,
+                true
+            );
+            return true;
         } catch (Exception ignored) {
             // Keep service stable even on malformed payload
+            return false;
         }
     }
 }
@@ -1390,12 +1541,15 @@ fs.writeFileSync(notifListenerPath, notifListenerJava, 'utf8');
 const notifPluginPath = path.join(mainJavaDir, 'FinansialQuuNotificationPlugin.java');
 const notifPluginJava = `package com.zulhanpedia.finansialquu;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -1414,10 +1568,28 @@ public class FinansialQuuNotificationPlugin extends Plugin {
         return flat.contains(pkg + "/") || flat.contains(pkg);
     }
 
+    private void ensureRebind(Context ctx) {
+        if (!hasNotificationAccess(ctx)) return;
+        if (FinansialQuuNotificationListener.isConnected()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationListenerService.requestRebind(
+                    new ComponentName(ctx, FinansialQuuNotificationListener.class)
+                );
+            } catch (Exception ignored) {}
+        }
+    }
+
     @PluginMethod
     public void isEnabled(PluginCall call) {
+        Context ctx = getContext();
+        boolean allowed = hasNotificationAccess(ctx);
+        if (allowed) {
+            ensureRebind(ctx);
+        }
         JSObject res = new JSObject();
-        res.put("enabled", hasNotificationAccess(getContext()));
+        res.put("enabled", allowed);
+        res.put("serviceConnected", FinansialQuuNotificationListener.isConnected());
         call.resolve(res);
     }
 
@@ -1473,18 +1645,49 @@ public class FinansialQuuNotificationPlugin extends Plugin {
 
     @PluginMethod
     public void saveConfig(PluginCall call) {
+        Context ctx = getContext();
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         String allowedAppsJson = call.getString("allowedAppsJson", "{}");
-        SharedPreferences prefs = getContext().getSharedPreferences(
+        SharedPreferences prefs = ctx.getSharedPreferences(
             FinansialQuuNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
         );
         prefs.edit()
             .putBoolean(FinansialQuuNotificationListener.KEY_ENABLED, enabled)
             .putString(FinansialQuuNotificationListener.KEY_ALLOWED_APPS, allowedAppsJson != null ? allowedAppsJson : "{}")
-            .apply();
+            .commit();
+
+        ensureRebind(ctx);
+        FinansialQuuNotificationListener inst = FinansialQuuNotificationListener.getActiveInstance();
+        if (enabled && inst != null) {
+            inst.scanAllActive();
+        }
+
         JSObject res = new JSObject();
         res.put("ok", true);
+        res.put("serviceConnected", FinansialQuuNotificationListener.isConnected());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void scanActiveNotifications(PluginCall call) {
+        Context ctx = getContext();
+        ensureRebind(ctx);
+        FinansialQuuNotificationListener inst = FinansialQuuNotificationListener.getActiveInstance();
+        int scanned = 0;
+        int queued = 0;
+        boolean connected = inst != null;
+        if (inst != null) {
+            int[] counts = inst.scanAllActive();
+            scanned = counts[0];
+            queued = counts[1];
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        res.put("hasAccess", hasNotificationAccess(ctx));
+        res.put("serviceConnected", connected);
+        res.put("scannedCount", scanned);
+        res.put("queuedCount", queued);
         call.resolve(res);
     }
 
@@ -1499,7 +1702,7 @@ public class FinansialQuuNotificationPlugin extends Plugin {
         prefs.edit()
             .putString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]")
             .putInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0)
-            .apply();
+            .commit();
 
         JSObject res = new JSObject();
         res.put("notificationsJson", json != null ? json : "[]");
@@ -1509,7 +1712,8 @@ public class FinansialQuuNotificationPlugin extends Plugin {
 
     @PluginMethod
     public void getStats(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(
             FinansialQuuNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
         );
@@ -1518,10 +1722,15 @@ public class FinansialQuuNotificationPlugin extends Plugin {
             JSONArray arr = new JSONArray(prefs.getString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]"));
             queueCount = arr.length();
         } catch (Exception ignored) {}
-        int blockedCount = prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0);
         JSObject res = new JSObject();
         res.put("queueCount", queueCount);
-        res.put("blockedCount", blockedCount);
+        res.put("blockedCount", prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0));
+        res.put("serviceConnected", FinansialQuuNotificationListener.isConnected());
+        res.put("totalSeen", prefs.getInt(FinansialQuuNotificationListener.KEY_TOTAL_SEEN, 0));
+        res.put("totalQueued", prefs.getInt(FinansialQuuNotificationListener.KEY_TOTAL_QUEUED, 0));
+        res.put("lastSeenAt", prefs.getString(FinansialQuuNotificationListener.KEY_LAST_SEEN_AT, ""));
+        res.put("lastSeenApp", prefs.getString(FinansialQuuNotificationListener.KEY_LAST_SEEN_APP, ""));
+        res.put("lastSeenStatus", prefs.getString(FinansialQuuNotificationListener.KEY_LAST_SEEN_STATUS, ""));
         call.resolve(res);
     }
 }

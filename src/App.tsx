@@ -78,6 +78,7 @@ import {
   OfflineNotificationQueueItem,
   saveNotificationSettings,
   saveOfflineNotificationQueue,
+  scanActiveNativeNotifications,
   syncNotificationConfigToNative,
 } from './services/notificationBridge';
 import {
@@ -690,6 +691,10 @@ export function App() {
       setNotifProcessing(true);
 
       try {
+        // 0. If enabled, sweep currently active notifications in the Android status bar too
+        if (notifSettingsRef.current.enabled) {
+          await scanActiveNativeNotifications();
+        }
         // 1. Pull newly captured notifications from Android native SharedPreferences
         const nativeRes = await consumeNativePendingNotifications();
         let nextLogs = loadNotificationDecisionLogs();

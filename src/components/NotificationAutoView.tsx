@@ -22,14 +22,17 @@ import {
 import {
   checkNotificationListenerPermission,
   clearNotificationDecisionLogs,
+  getNotificationListenerStats,
   InstalledAppItem,
   isLikelyFinanceApp,
   isNativeNotificationSupported,
   loadInstalledAppsList,
   NotificationAutoSettings,
   NotificationDecisionLog,
+  NotificationListenerStats,
   OfflineNotificationQueueItem,
   openNotificationListenerSettings,
+  scanActiveNativeNotifications,
 } from '../services/notificationBridge';
 
 interface NotificationAutoViewProps {
@@ -98,6 +101,8 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
 }) => {
   const isNative = isNativeNotificationSupported();
   const [hasPermission, setHasPermission] = useState(false);
+  const [listenerStats, setListenerStats] = useState<NotificationListenerStats | null>(null);
+  const [scanningActive, setScanningActive] = useState(false);
   const [apps, setApps] = useState<InstalledAppItem[]>([]);
   const [appsSource, setAppsSource] = useState<'native' | 'preset'>('preset');
   const [loadingApps, setLoadingApps] = useState(true);
@@ -120,13 +125,15 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
   const refreshPermissionAndApps = async () => {
     setLoadingApps(true);
     try {
-      const [perm, appRes] = await Promise.all([
+      const [perm, appRes, stats] = await Promise.all([
         checkNotificationListenerPermission(),
         loadInstalledAppsList(),
+        getNotificationListenerStats(),
       ]);
       setHasPermission(perm);
       setApps(appRes.apps);
       setAppsSource(appRes.source);
+      setListenerStats(stats);
     } finally {
       setLoadingApps(false);
     }
@@ -137,12 +144,46 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
   }, []);
 
   useEffect(() => {
-    const onFocus = () => {
+    const refreshLive = () => {
       void checkNotificationListenerPermission().then(setHasPermission);
+      void getNotificationListenerStats().then((s) => {
+        if (s) setListenerStats(s);
+      });
     };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, []);
+    window.addEventListener('focus', refreshLive);
+    const interval = isNative ? window.setInterval(refreshLive, 6000) : 0;
+    return () => {
+      window.removeEventListener('focus', refreshLive);
+      if (interval) window.clearInterval(interval);
+    };
+  }, [isNative]);
+
+  const handleScanActiveNow = async () => {
+    if (!settings.enabled) {
+      onNotify('Aktifkan dulu sakelar "Catat Otomatis dari Notifikasi" di atas.');
+      return;
+    }
+    setScanningActive(true);
+    try {
+      const scanRes = await scanActiveNativeNotifications();
+      if (!scanRes.hasAccess) {
+        onNotify('Izin Akses Notifikasi HP belum aktif. Ketuk "Buka Izin HP" dulu.');
+      } else if (!scanRes.serviceConnected) {
+        onNotify('Layanan pembaca sedang dihubungkan ulang oleh Android. Coba matikan lalu nyalakan lagi izin HP jika belum aktif.');
+      } else {
+        await onProcessOfflineQueue();
+        onNotify(
+          scanRes.queuedCount > 0
+            ? `Pindai selesai: ${scanRes.queuedCount} notifikasi baru diproses dari status bar.`
+            : `Pindai selesai (${scanRes.scannedCount} notif dicek, tidak ada transaksi baru).`
+        );
+      }
+      const stats = await getNotificationListenerStats();
+      if (stats) setListenerStats(stats);
+    } finally {
+      setScanningActive(false);
+    }
+  };
 
   const selectedCount = Object.keys(settings.allowedApps).length;
 
@@ -312,7 +353,16 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
             )}
           </div>
           {isNative && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={scanningActive || processingQueue}
+                onClick={() => void handleScanActiveNow()}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3 h-3 ${scanningActive || processingQueue ? 'animate-spin' : ''}`} />
+                {scanningActive ? 'Memindai...' : 'Pindai Notif Aktif'}
+              </button>
               <button
                 type="button"
                 onClick={() => void refreshPermissionAndApps()}
@@ -332,6 +382,33 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
             </div>
           )}
         </div>
+
+        {isNative && listenerStats && (
+          <div className="px-2.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70 text-[11px] text-zinc-600 dark:text-zinc-300 space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                Layanan latar:{' '}
+                <strong
+                  className={
+                    listenerStats.serviceConnected
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }
+                >
+                  {listenerStats.serviceConnected ? 'Terhubung' : 'Belum terhubung (coba aktifkan ulang izin HP)'}
+                </strong>
+              </span>
+              <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
+                Terpantau {listenerStats.totalSeen} · Antre {listenerStats.totalQueued}
+              </span>
+            </div>
+            {listenerStats.lastSeenApp && (
+              <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                Terakhir: <strong className="text-zinc-700 dark:text-zinc-200">{listenerStats.lastSeenApp}</strong> — {listenerStats.lastSeenStatus}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">

@@ -575,6 +575,7 @@ export function App() {
 
       void syncWidgetSnapshot({
         totalBalanceText: formatIDR(spendableTotal),
+        totalBalanceAmount: Math.round(spendableTotal),
         hideBalances: Boolean(state.preferences.hideBalances),
         recent,
         wallets: state.wallets.map((w) => ({ id: w.id, name: w.name })),
@@ -695,9 +696,10 @@ export function App() {
         if (notifSettingsRef.current.enabled) {
           await scanActiveNativeNotifications();
         }
-        // 1. Pull newly captured notifications from Android native SharedPreferences
+        // 1. Pull newly captured notifications, background auto-recorded transactions & ignored logs
         const nativeRes = await consumeNativePendingNotifications();
         let nextLogs = loadNotificationDecisionLogs();
+        const autoMerge = notifSettingsRef.current.autoMergeTransfers !== false;
 
         if (nativeRes.blockedCount > 0) {
           nextLogs = appendNotificationDecisionLog({
@@ -709,7 +711,53 @@ export function App() {
           });
         }
 
-        // Combine existing offline queue with freshly received native notifications
+        for (const bgLog of nativeRes.bgLogs) {
+          nextLogs = appendNotificationDecisionLog({
+            appName: bgLog.appName,
+            walletName: bgLog.walletName,
+            status: bgLog.status,
+            summary: bgLog.summary,
+            reason: bgLog.reason,
+          });
+        }
+
+        // 1b. Absorb transactions already analyzed by Gemini AI & displayed on Home Screen Widget (no double AI call!)
+        let workingState = stateRef.current;
+        let autoRecordedCount = 0;
+        let autoMergedCount = 0;
+        if (nativeRes.autoRecorded.length > 0) {
+          for (const autoItem of nativeRes.autoRecorded) {
+            if (!autoItem.ai.isTransaction || autoItem.ai.classification === 'ignore') continue;
+            const applied = applyVerifiedNotificationToState(
+              workingState,
+              autoItem,
+              autoItem.ai,
+              autoMerge
+            );
+            workingState = applied.nextState;
+            if (applied.status === 'merged_transfer') {
+              autoMergedCount += 1;
+            } else {
+              autoRecordedCount += 1;
+            }
+            nextLogs = appendNotificationDecisionLog({
+              appName: autoItem.appName,
+              walletName: autoItem.walletName,
+              status: applied.status,
+              summary: applied.summary,
+              amount: autoItem.ai.amount,
+              txType: autoItem.ai.classification,
+              reason: autoItem.ai.reason,
+            });
+          }
+          if (autoRecordedCount > 0 || autoMergedCount > 0) {
+            stateRef.current = workingState;
+            setState(workingState);
+            setAutoSyncTick((n) => n + 1);
+          }
+        }
+
+        // Combine existing offline queue with freshly received raw/offline native notifications
         let combinedQueue: OfflineNotificationQueueItem[] = [
           ...notifQueueRef.current,
           ...nativeRes.notifications.map((n) => ({
@@ -721,6 +769,12 @@ export function App() {
 
         if (combinedQueue.length === 0) {
           setNotifLogs(nextLogs);
+          if (autoRecordedCount > 0 || autoMergedCount > 0) {
+            const parts: string[] = [];
+            if (autoRecordedCount > 0) parts.push(`${autoRecordedCount} masuk dari widget`);
+            if (autoMergedCount > 0) parts.push(`${autoMergedCount} transfer digabung`);
+            showToast(`Notifikasi otomatis: ${parts.join(', ')}.`);
+          }
           return;
         }
 
@@ -749,12 +803,10 @@ export function App() {
           return;
         }
 
-        let workingState = stateRef.current;
         const remainingQueue: OfflineNotificationQueueItem[] = [];
-        let recordedCount = 0;
-        let mergedCount = 0;
+        let recordedCount = autoRecordedCount;
+        let mergedCount = autoMergedCount;
         let ignoredCount = 0;
-        const autoMerge = notifSettingsRef.current.autoMergeTransfers !== false;
 
         for (const item of combinedQueue) {
           const analysis = await analyzeBankNotification(
@@ -841,8 +893,13 @@ export function App() {
 
   useEffect(() => {
     if (!state.preferences.isLoggedIn) return;
-    void syncNotificationConfigToNative(notifSettings);
-  }, [state.preferences.isLoggedIn, notifSettings]);
+    const ep = resolveEffectiveEndpoint(state.syncConfig);
+    void syncNotificationConfigToNative(notifSettings, {
+      webAppUrl: ep.isConfigured ? ep.webAppUrl : '',
+      secretPin: ep.isConfigured ? ep.secretPin : '',
+      categories: state.categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+    });
+  }, [state.preferences.isLoggedIn, notifSettings, state.syncConfig, state.categories]);
 
   useEffect(() => {
     if (!state.preferences.isLoggedIn) return;

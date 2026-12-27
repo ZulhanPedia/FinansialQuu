@@ -1382,15 +1382,32 @@ const notifListenerJava = \`package com.zulhanpedia.finansialquu;
 import android.app.Notification;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -1400,6 +1417,8 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     public static final String KEY_ENABLED = "enabled";
     public static final String KEY_ALLOWED_APPS = "allowed_apps_json";
     public static final String KEY_PENDING_NOTIFS = "pending_notifs_json";
+    public static final String KEY_AUTO_RECORDED = "auto_recorded_json";
+    public static final String KEY_BG_LOGS = "bg_logs_json";
     public static final String KEY_RECENT_HASHES = "recent_hashes_json";
     public static final String KEY_BLOCKED_COUNT = "blocked_count";
     public static final String KEY_SERVICE_CONNECTED = "service_connected";
@@ -1408,7 +1427,14 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     public static final String KEY_LAST_SEEN_AT = "last_seen_at";
     public static final String KEY_LAST_SEEN_APP = "last_seen_app";
     public static final String KEY_LAST_SEEN_STATUS = "last_seen_status";
+    public static final String KEY_WEB_APP_URL = "ai_web_app_url";
+    public static final String KEY_SECRET_PIN = "ai_secret_pin";
+    public static final String KEY_CATEGORIES_JSON = "ai_categories_json";
+    public static final String KEY_AUTO_MERGE = "auto_merge_transfers";
 
+    private static final Object STORE_LOCK = new Object();
+    private static final Set<String> IN_FLIGHT_IDS = Collections.synchronizedSet(new HashSet<>());
+    private static final ExecutorService AI_EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile FinansialQuuNotificationListener activeInstance = null;
 
     private static final Pattern OTP_RE = Pattern.compile(
@@ -1423,6 +1449,14 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
 
     public static boolean isConnected() {
         return activeInstance != null;
+    }
+
+    public static Object getStoreLock() {
+        return STORE_LOCK;
+    }
+
+    public static boolean isInFlight(String id) {
+        return id != null && IN_FLIGHT_IDS.contains(id);
     }
 
     @Override
@@ -1500,18 +1534,407 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
         try {
             SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
             isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
-            SharedPreferences.Editor ed = prefs.edit();
-            if (countSeen) {
-                ed.putInt(KEY_TOTAL_SEEN, prefs.getInt(KEY_TOTAL_SEEN, 0) + 1);
+            synchronized (STORE_LOCK) {
+                SharedPreferences.Editor ed = prefs.edit();
+                if (countSeen) {
+                    ed.putInt(KEY_TOTAL_SEEN, prefs.getInt(KEY_TOTAL_SEEN, 0) + 1);
+                }
+                if (countQueued) {
+                    ed.putInt(KEY_TOTAL_QUEUED, prefs.getInt(KEY_TOTAL_QUEUED, 0) + 1);
+                }
+                ed.putString(KEY_LAST_SEEN_AT, isoFmt.format(new Date()));
+                ed.putString(KEY_LAST_SEEN_APP, appLabel != null ? appLabel : "");
+                ed.putString(KEY_LAST_SEEN_STATUS, statusReason != null ? statusReason : "");
+                ed.commit();
             }
-            if (countQueued) {
-                ed.putInt(KEY_TOTAL_QUEUED, prefs.getInt(KEY_TOTAL_QUEUED, 0) + 1);
-            }
-            ed.putString(KEY_LAST_SEEN_AT, isoFmt.format(new Date()));
-            ed.putString(KEY_LAST_SEEN_APP, appLabel != null ? appLabel : "");
-            ed.putString(KEY_LAST_SEEN_STATUS, statusReason != null ? statusReason : "");
-            ed.apply();
         } catch (Exception ignored) {}
+    }
+
+    private boolean isNetworkAvailable(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception ex) {
+            return true;
+        }
+    }
+
+    private static String formatRupiah(long amount) {
+        long abs = Math.abs(amount);
+        DecimalFormatSymbols sym = new DecimalFormatSymbols(Locale.US);
+        sym.setGroupingSeparator('.');
+        DecimalFormat df = new DecimalFormat("#,###", sym);
+        return (amount < 0 ? "-Rp " : "Rp ") + df.format(abs);
+    }
+
+    private String postAppsScriptWithRedirects(String urlStr, String jsonBody) throws Exception {
+        String currentUrl = urlStr;
+        boolean sendPost = true;
+        for (int hop = 0; hop < 5; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            if (sendPost) {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
+                byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+            } else {
+                conn.setRequestMethod("GET");
+            }
+
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) {
+                    throw new Exception("Redirect kosong dari Apps Script.");
+                }
+                currentUrl = loc;
+                sendPost = false;
+                continue;
+            }
+
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) {
+                conn.disconnect();
+                throw new Exception("Respons kosong (HTTP " + code + ").");
+            }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
+            } finally {
+                conn.disconnect();
+            }
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            return sb.toString();
+        }
+        throw new Exception("Terlalu banyak redirect dari Apps Script.");
+    }
+
+    private void removePendingById(SharedPreferences prefs, String targetId) {
+        synchronized (STORE_LOCK) {
+            try {
+                JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
+                JSONArray nextArr = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.optJSONObject(i);
+                    if (obj != null && targetId.equals(obj.optString("id", ""))) continue;
+                    if (obj != null) nextArr.put(obj);
+                }
+                prefs.edit().putString(KEY_PENDING_NOTIFS, nextArr.toString()).commit();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void appendBgLog(SharedPreferences prefs, String appName, String walletName, String status, String summary, String reason) {
+        synchronized (STORE_LOCK) {
+            try {
+                JSONArray arr = new JSONArray(prefs.getString(KEY_BG_LOGS, "[]"));
+                JSONArray next = new JSONArray();
+                JSONObject row = new JSONObject();
+                row.put("appName", appName);
+                row.put("walletName", walletName);
+                row.put("status", status);
+                row.put("summary", summary.length() > 60 ? summary.substring(0, 60) : summary);
+                row.put("reason", reason);
+                next.put(row);
+                for (int i = 0; i < arr.length() && next.length() < 25; i++) {
+                    next.put(arr.get(i));
+                }
+                prefs.edit().putString(KEY_BG_LOGS, next.toString()).commit();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void appendAutoRecordedAndUpdateWidget(Context ctx, SharedPreferences prefs, JSONObject item, JSONObject aiResult) {
+        long amount = aiResult.optLong("amount", 0L);
+        String classification = aiResult.optString("classification", "expense");
+        String title = aiResult.optString("title", "Transaksi");
+        String appName = item.optString("appName", "Bank");
+        String walletName = item.optString("walletName", appName);
+        if (walletName.isEmpty()) walletName = appName;
+
+        synchronized (STORE_LOCK) {
+            try {
+                // 1. Remove from raw pending queue
+                JSONArray pendingArr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
+                JSONArray nextPending = new JSONArray();
+                String targetId = item.optString("id", "");
+                for (int i = 0; i < pendingArr.length(); i++) {
+                    JSONObject obj = pendingArr.optJSONObject(i);
+                    if (obj != null && targetId.equals(obj.optString("id", ""))) continue;
+                    if (obj != null) nextPending.put(obj);
+                }
+
+                // 2. Append pre-analyzed record for JS absorption (no duplicate AI call!)
+                JSONObject recorded = new JSONObject(item.toString());
+                recorded.put("ai", aiResult);
+                JSONArray autoArr = new JSONArray(prefs.getString(KEY_AUTO_RECORDED, "[]"));
+                JSONArray nextAuto = new JSONArray();
+                int start = Math.max(0, autoArr.length() - 99);
+                for (int i = start; i < autoArr.length(); i++) {
+                    nextAuto.put(autoArr.get(i));
+                }
+                nextAuto.put(recorded);
+
+                prefs.edit()
+                    .putString(KEY_PENDING_NOTIFS, nextPending.toString())
+                    .putString(KEY_AUTO_RECORDED, nextAuto.toString())
+                    .commit();
+
+                // 3. Immediately update Android Home Screen Widget snapshot & refresh UI!
+                SharedPreferences wPrefs = ctx.getSharedPreferences(FinansialQuuWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE);
+                String rawSnap = wPrefs.getString(FinansialQuuWidgetProvider.KEY_SNAPSHOT, "{}");
+                JSONObject snap = (rawSnap != null && !rawSnap.isEmpty()) ? new JSONObject(rawSnap) : new JSONObject();
+
+                long delta = 0L;
+                String amountText;
+                if ("income".equals(classification)) {
+                    delta = amount;
+                    amountText = "+" + formatRupiah(amount);
+                } else if ("expense".equals(classification)) {
+                    delta = -amount;
+                    amountText = "-" + formatRupiah(amount);
+                } else {
+                    amountText = formatRupiah(amount);
+                }
+
+                if (snap.has("totalBalanceAmount")) {
+                    long nextBalance = snap.optLong("totalBalanceAmount", 0L) + delta;
+                    snap.put("totalBalanceAmount", nextBalance);
+                    snap.put("totalBalanceText", formatRupiah(nextBalance));
+                }
+
+                SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.US);
+                String hhmm = timeFmt.format(new Date());
+                JSONObject row = new JSONObject();
+                row.put("title", title.isEmpty() ? ("Transaksi " + appName) : title);
+                row.put("subtitle", walletName + " · " + hhmm);
+                row.put("amountText", amountText);
+                row.put("kind", classification);
+
+                JSONArray oldRecent = snap.optJSONArray("recent");
+                JSONArray newRecent = new JSONArray();
+                newRecent.put(row);
+                if (oldRecent != null) {
+                    for (int i = 0; i < oldRecent.length() && newRecent.length() < 3; i++) {
+                        newRecent.put(oldRecent.get(i));
+                    }
+                }
+                snap.put("recent", newRecent);
+                wPrefs.edit().putString(FinansialQuuWidgetProvider.KEY_SNAPSHOT, snap.toString()).commit();
+                FinansialQuuWidgetProvider.updateAllWidgets(ctx);
+            } catch (Exception ignored) {}
+        }
+
+        String badge = "income".equals(classification)
+            ? ("+" + formatRupiah(amount))
+            : "expense".equals(classification)
+                ? ("-" + formatRupiah(amount))
+                : formatRupiah(amount);
+        recordDiagnostic(prefs, appName, "Tercatat di Widget (" + badge + ")", false, false);
+    }
+
+    private void processItemWithAiInBackground(final Context ctx, final JSONObject item) {
+        AI_EXECUTOR.execute(new Runnable() {
+            @Override
+            public void run() {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String appName = item.optString("appName", "Bank");
+                String walletName = item.optString("walletName", "");
+                String title = item.optString("title", "");
+                String text = item.optString("text", "");
+                String itemId = item.optString("id", "");
+
+                if (!prefs.getBoolean(KEY_ENABLED, false)) return;
+
+                String webAppUrl = prefs.getString(KEY_WEB_APP_URL, "");
+                String secretPin = prefs.getString(KEY_SECRET_PIN, "");
+                if (webAppUrl == null || !webAppUrl.startsWith("https://script.google.com/")) {
+                    recordDiagnostic(prefs, appName, "Masuk antrean (buka app untuk analisis AI)", false, false);
+                    return;
+                }
+
+                if (!isNetworkAvailable(ctx)) {
+                    recordDiagnostic(prefs, appName, "Offline — masuk antrean offline", false, false);
+                    return;
+                }
+
+                if (!itemId.isEmpty() && !IN_FLIGHT_IDS.add(itemId)) {
+                    return;
+                }
+
+                JSONArray categoriesArr;
+                try {
+                    categoriesArr = new JSONArray(prefs.getString(KEY_CATEGORIES_JSON, "[]"));
+                } catch (Exception ex) {
+                    categoriesArr = new JSONArray();
+                }
+
+                try {
+                    // 1. Try dedicated gemini_parse_notification endpoint first
+                    JSONObject req1 = new JSONObject();
+                    req1.put("action", "gemini_parse_notification");
+                    req1.put("pin", secretPin != null ? secretPin : "");
+                    req1.put("appName", appName);
+                    req1.put("title", title);
+                    req1.put("text", text);
+                    req1.put("walletName", walletName);
+                    req1.put("categories", categoriesArr);
+                    JSONArray models = new JSONArray();
+                    models.put("gemini-3.5-flash-lite");
+                    models.put("gemini-4-hydrogen");
+                    models.put("gemini-2.5-flash-lite");
+                    req1.put("models", models);
+
+                    String respStr = postAppsScriptWithRedirects(webAppUrl, req1.toString());
+                    JSONObject resp = new JSONObject(respStr);
+                    String errMsg = resp.optString("error", "");
+
+                    boolean usedLegacy = false;
+                    if (!resp.optBoolean("ok", false) && errMsg.toLowerCase(Locale.US).contains("aksi post tidak dikenal")) {
+                        // 2. Seamless fallback to live gemini_parse action
+                        usedLegacy = true;
+                        StringBuilder prompt = new StringBuilder();
+                        prompt.append("KLASIFIKASI NOTIFIKASI BANK (HANYA transaksi yang SUDAH BERHASIL/MASUK/KELUAR. ");
+                        prompt.append("Jika promo, diskon, voucher, iklan, cashback hingga, ajakan transaksi, info saldo tanpa mutasi, OTP/PIN/keamanan, atau gagal/batal, WAJIB set amount=0 dan title=IGNORE). ");
+                        prompt.append("Aplikasi: ").append(appName).append(". ");
+                        if (!walletName.isEmpty()) prompt.append("Dompet: ").append(walletName).append(". ");
+                        if (!title.isEmpty()) prompt.append("Judul: ").append(title).append(". ");
+                        if (!text.isEmpty()) prompt.append("Isi: ").append(text);
+
+                        JSONObject req2 = new JSONObject();
+                        req2.put("action", "gemini_parse");
+                        req2.put("pin", secretPin != null ? secretPin : "");
+                        req2.put("text", prompt.toString());
+                        req2.put("categories", categoriesArr);
+                        req2.put("models", models);
+
+                        respStr = postAppsScriptWithRedirects(webAppUrl, req2.toString());
+                        resp = new JSONObject(respStr);
+                    }
+
+                    if (!resp.optBoolean("ok", false) || !resp.has("data")) {
+                        recordDiagnostic(prefs, appName, "Menunggu antrean offline (AI sibuk/gagal)", false, false);
+                        return;
+                    }
+
+                    JSONObject data = resp.optJSONObject("data");
+                    if (data == null) {
+                        recordDiagnostic(prefs, appName, "Menunggu antrean offline (format AI kosong)", false, false);
+                        return;
+                    }
+
+                    JSONObject aiResult = new JSONObject();
+                    if (!usedLegacy) {
+                        String clsRaw = data.optString("classification", "ignore").toLowerCase(Locale.US);
+                        long amt = Math.round(data.optDouble("amount", 0.0));
+                        boolean isTx = data.optBoolean("isTransaction", false)
+                            && ("income".equals(clsRaw) || "expense".equals(clsRaw) || "transfer".equals(clsRaw))
+                            && amt > 0;
+                        if (!isTx) {
+                            removePendingById(prefs, itemId);
+                            appendBgLog(
+                                prefs,
+                                appName,
+                                walletName,
+                                "ignored",
+                                title.isEmpty() ? text : title,
+                                data.optString("reason", "Diabaikan Gemini AI (promo/non-transaksi).")
+                            );
+                            recordDiagnostic(prefs, appName, "Diabaikan Gemini AI (promo/non-transaksi)", false, false);
+                            return;
+                        }
+                        aiResult.put("isTransaction", true);
+                        aiResult.put("classification", clsRaw);
+                        aiResult.put("confidence", data.optString("confidence", "medium"));
+                        aiResult.put("amount", amt);
+                        aiResult.put("title", data.optString("title", title.isEmpty() ? ("Transaksi " + appName) : title));
+                        aiResult.put("counterparty", data.optString("counterparty", ""));
+                        aiResult.put("categoryId", data.optString("categoryId", ""));
+                        aiResult.put("reason", data.optString("reason", "Dicatat otomatis di latar belakang."));
+                    } else {
+                        String rawTitle = data.optString("title", "").trim();
+                        String rawTitleLower = rawTitle.toLowerCase(Locale.US);
+                        String rawType = data.optString("type", "expense").toLowerCase(Locale.US);
+                        long amt = Math.round(data.optDouble("amount", 0.0));
+                        boolean isIgnored = amt <= 0
+                            || rawTitle.isEmpty()
+                            || rawTitleLower.startsWith("ignore")
+                            || rawTitleLower.contains("diabaikan")
+                            || rawTitleLower.contains("bukan transaksi")
+                            || rawTitleLower.contains("promo saja")
+                            || rawTitleLower.contains("iklan");
+                        if (isIgnored) {
+                            removePendingById(prefs, itemId);
+                            appendBgLog(
+                                prefs,
+                                appName,
+                                walletName,
+                                "ignored",
+                                title.isEmpty() ? text : title,
+                                "Diabaikan Gemini AI (bukan transaksi berhasil)."
+                            );
+                            recordDiagnostic(prefs, appName, "Diabaikan Gemini AI (promo/non-transaksi)", false, false);
+                            return;
+                        }
+                        String cls = ("income".equals(rawType) || "transfer".equals(rawType)) ? rawType : "expense";
+                        String catId = data.optString("matchedCategoryId", "").trim();
+                        String catName = data.optString("suggestedCategoryName", "").trim().toLowerCase(Locale.US);
+                        if (catId.isEmpty() && !catName.isEmpty() && !"transfer".equals(cls)) {
+                            for (int i = 0; i < categoriesArr.length(); i++) {
+                                JSONObject c = categoriesArr.optJSONObject(i);
+                                if (c == null || !cls.equals(c.optString("type", ""))) continue;
+                                String cn = c.optString("name", "").toLowerCase(Locale.US);
+                                if (!cn.isEmpty() && (cn.equals(catName) || cn.contains(catName) || catName.contains(cn))) {
+                                    catId = c.optString("id", "");
+                                    break;
+                                }
+                            }
+                        }
+                        aiResult.put("isTransaction", true);
+                        aiResult.put("classification", cls);
+                        aiResult.put("confidence", "medium");
+                        aiResult.put("amount", amt);
+                        aiResult.put("title", rawTitle);
+                        aiResult.put("counterparty", "");
+                        aiResult.put("categoryId", catId);
+                        aiResult.put(
+                            "reason",
+                            "income".equals(cls)
+                                ? "Terdeteksi pemasukan berhasil oleh Gemini AI."
+                                : "transfer".equals(cls)
+                                    ? "Terdeteksi transfer saldo oleh Gemini AI."
+                                    : "Terdeteksi pengeluaran berhasil oleh Gemini AI."
+                        );
+                    }
+
+                    appendAutoRecordedAndUpdateWidget(ctx, prefs, item, aiResult);
+                } catch (Exception ex) {
+                    recordDiagnostic(prefs, appName, "Offline/timeout — masuk antrean offline", false, false);
+                } finally {
+                    if (!itemId.isEmpty()) {
+                        IN_FLIGHT_IDS.remove(itemId);
+                    }
+                }
+            }
+        });
     }
 
     private boolean processStatusBarNotification(StatusBarNotification sbn, boolean fromActiveScan) {
@@ -1589,8 +2012,10 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
 
         // Local security filter: drop OTP/PIN/CVV/password immediately (never stored!)
         if (OTP_RE.matcher(combined).find()) {
-            int blocked = prefs.getInt(KEY_BLOCKED_COUNT, 0) + 1;
-            prefs.edit().putInt(KEY_BLOCKED_COUNT, blocked).apply();
+            synchronized (STORE_LOCK) {
+                int blocked = prefs.getInt(KEY_BLOCKED_COUNT, 0) + 1;
+                prefs.edit().putInt(KEY_BLOCKED_COUNT, blocked).commit();
+            }
             recordDiagnostic(prefs, appName, "Diblokir lokal (OTP/PIN/keamanan)", true, false);
             return false;
         }
@@ -1605,61 +2030,67 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
         long nowMs = System.currentTimeMillis();
         long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : nowMs;
         String sig = String.valueOf((pkg + "|" + postTime + "|" + title + "|" + text).hashCode());
-        try {
-            JSONObject hashes = new JSONObject(prefs.getString(KEY_RECENT_HASHES, "{}"));
-            JSONObject cleanedHashes = new JSONObject();
-            Iterator<String> keys = hashes.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                long ts = hashes.optLong(k, 0L);
-                if (nowMs - ts < 600000L) {
-                    cleanedHashes.put(k, ts);
+        JSONObject queuedItem = null;
+        synchronized (STORE_LOCK) {
+            try {
+                JSONObject hashes = new JSONObject(prefs.getString(KEY_RECENT_HASHES, "{}"));
+                JSONObject cleanedHashes = new JSONObject();
+                Iterator<String> keys = hashes.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    long ts = hashes.optLong(k, 0L);
+                    if (nowMs - ts < 600000L) {
+                        cleanedHashes.put(k, ts);
+                    }
                 }
+                if (cleanedHashes.has(sig)) return false;
+                cleanedHashes.put(sig, nowMs);
+
+                String maskedTitle = MASK_ACCOUNT_RE.matcher(title).replaceAll("****$1");
+                String maskedText = MASK_ACCOUNT_RE.matcher(text).replaceAll("****$1");
+
+                SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+                JSONObject item = new JSONObject();
+                item.put("id", "ntf_" + UUID.randomUUID().toString().substring(0, 8));
+                item.put("packageName", pkg);
+                item.put("appName", appName);
+                item.put("walletId", walletId);
+                item.put("walletName", walletName);
+                item.put("title", maskedTitle.length() > 200 ? maskedTitle.substring(0, 200) : maskedTitle);
+                item.put("text", maskedText.length() > 600 ? maskedText.substring(0, 600) : maskedText);
+                item.put("postedAt", isoFmt.format(new Date(postTime)));
+
+                JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
+                JSONArray nextArr = new JSONArray();
+                int start = Math.max(0, arr.length() - 99);
+                for (int i = start; i < arr.length(); i++) {
+                    nextArr.put(arr.get(i));
+                }
+                nextArr.put(item);
+
+                prefs.edit()
+                    .putString(KEY_PENDING_NOTIFS, nextArr.toString())
+                    .putString(KEY_RECENT_HASHES, cleanedHashes.toString())
+                    .commit();
+                queuedItem = item;
+            } catch (Exception ignored) {
+                return false;
             }
-            if (cleanedHashes.has(sig)) return false;
-            cleanedHashes.put(sig, nowMs);
-
-            String maskedTitle = MASK_ACCOUNT_RE.matcher(title).replaceAll("****$1");
-            String maskedText = MASK_ACCOUNT_RE.matcher(text).replaceAll("****$1");
-
-            SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
-
-            JSONObject item = new JSONObject();
-            item.put("id", "ntf_" + UUID.randomUUID().toString().substring(0, 8));
-            item.put("packageName", pkg);
-            item.put("appName", appName);
-            item.put("walletId", walletId);
-            item.put("walletName", walletName);
-            item.put("title", maskedTitle.length() > 200 ? maskedTitle.substring(0, 200) : maskedTitle);
-            item.put("text", maskedText.length() > 600 ? maskedText.substring(0, 600) : maskedText);
-            item.put("postedAt", isoFmt.format(new Date(postTime)));
-
-            JSONArray arr = new JSONArray(prefs.getString(KEY_PENDING_NOTIFS, "[]"));
-            JSONArray nextArr = new JSONArray();
-            int start = Math.max(0, arr.length() - 99);
-            for (int i = start; i < arr.length(); i++) {
-                nextArr.put(arr.get(i));
-            }
-            nextArr.put(item);
-
-            prefs.edit()
-                .putString(KEY_PENDING_NOTIFS, nextArr.toString())
-                .putString(KEY_RECENT_HASHES, cleanedHashes.toString())
-                .commit();
-
-            recordDiagnostic(
-                prefs,
-                appName,
-                fromActiveScan ? "Terbaca dari status bar → antre AI" : "Masuk antrean AI",
-                true,
-                true
-            );
-            return true;
-        } catch (Exception ignored) {
-            // Keep service stable even on malformed payload
-            return false;
         }
+
+        recordDiagnostic(
+            prefs,
+            appName,
+            fromActiveScan ? "Terbaca dari status bar → memproses AI" : "Notifikasi baru → memproses AI",
+            true,
+            true
+        );
+        if (queuedItem != null) {
+            processItemWithAiInBackground(getApplicationContext(), queuedItem);
+        }
+        return true;
     }
 }
 \`;
@@ -1779,10 +2210,27 @@ public class FinansialQuuNotificationPlugin extends Plugin {
             FinansialQuuNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
         );
-        prefs.edit()
-            .putBoolean(FinansialQuuNotificationListener.KEY_ENABLED, enabled)
-            .putString(FinansialQuuNotificationListener.KEY_ALLOWED_APPS, allowedAppsJson != null ? allowedAppsJson : "{}")
-            .commit();
+        synchronized (FinansialQuuNotificationListener.getStoreLock()) {
+            SharedPreferences.Editor ed = prefs.edit()
+                .putBoolean(FinansialQuuNotificationListener.KEY_ENABLED, enabled)
+                .putString(FinansialQuuNotificationListener.KEY_ALLOWED_APPS, allowedAppsJson != null ? allowedAppsJson : "{}");
+            if (call.hasOption("webAppUrl")) {
+                String url = call.getString("webAppUrl", "");
+                ed.putString(FinansialQuuNotificationListener.KEY_WEB_APP_URL, url != null ? url : "");
+            }
+            if (call.hasOption("secretPin")) {
+                String pin = call.getString("secretPin", "");
+                ed.putString(FinansialQuuNotificationListener.KEY_SECRET_PIN, pin != null ? pin : "");
+            }
+            if (call.hasOption("categoriesJson")) {
+                String cats = call.getString("categoriesJson", "[]");
+                ed.putString(FinansialQuuNotificationListener.KEY_CATEGORIES_JSON, cats != null ? cats : "[]");
+            }
+            if (call.hasOption("autoMergeTransfers")) {
+                ed.putBoolean(FinansialQuuNotificationListener.KEY_AUTO_MERGE, Boolean.TRUE.equals(call.getBoolean("autoMergeTransfers", true)));
+            }
+            ed.commit();
+        }
 
         ensureRebind(ctx);
         FinansialQuuNotificationListener inst = FinansialQuuNotificationListener.getActiveInstance();
@@ -1824,15 +2272,43 @@ public class FinansialQuuNotificationPlugin extends Plugin {
             FinansialQuuNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
         );
-        String json = prefs.getString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]");
-        int blockedCount = prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0);
-        prefs.edit()
-            .putString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]")
-            .putInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0)
-            .commit();
+        String json;
+        String autoJson;
+        String logsJson;
+        int blockedCount;
+        synchronized (FinansialQuuNotificationListener.getStoreLock()) {
+            String rawPending = prefs.getString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, "[]");
+            JSONArray readyPending = new JSONArray();
+            JSONArray keptInFlight = new JSONArray();
+            try {
+                JSONArray allPending = new JSONArray(rawPending != null ? rawPending : "[]");
+                for (int i = 0; i < allPending.length(); i++) {
+                    JSONObject obj = allPending.optJSONObject(i);
+                    if (obj == null) continue;
+                    String id = obj.optString("id", "");
+                    if (FinansialQuuNotificationListener.isInFlight(id)) {
+                        keptInFlight.put(obj);
+                    } else {
+                        readyPending.put(obj);
+                    }
+                }
+            } catch (Exception ignored) {}
+            json = readyPending.toString();
+            autoJson = prefs.getString(FinansialQuuNotificationListener.KEY_AUTO_RECORDED, "[]");
+            logsJson = prefs.getString(FinansialQuuNotificationListener.KEY_BG_LOGS, "[]");
+            blockedCount = prefs.getInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0);
+            prefs.edit()
+                .putString(FinansialQuuNotificationListener.KEY_PENDING_NOTIFS, keptInFlight.toString())
+                .putString(FinansialQuuNotificationListener.KEY_AUTO_RECORDED, "[]")
+                .putString(FinansialQuuNotificationListener.KEY_BG_LOGS, "[]")
+                .putInt(FinansialQuuNotificationListener.KEY_BLOCKED_COUNT, 0)
+                .commit();
+        }
 
         JSObject res = new JSObject();
         res.put("notificationsJson", json != null ? json : "[]");
+        res.put("autoRecordedJson", autoJson != null ? autoJson : "[]");
+        res.put("bgLogsJson", logsJson != null ? logsJson : "[]");
         res.put("blockedCount", blockedCount);
         call.resolve(res);
     }

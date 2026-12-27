@@ -45,6 +45,27 @@ export interface NotificationDecisionLog {
   reason: string;
 }
 
+export interface AutoRecordedNotificationItem extends RawBankNotification {
+  ai: {
+    isTransaction: boolean;
+    classification: 'income' | 'expense' | 'transfer' | 'ignore';
+    confidence: 'high' | 'medium' | 'low';
+    amount: number;
+    title: string;
+    counterparty: string;
+    categoryId: string;
+    reason: string;
+  };
+}
+
+export interface BackgroundNotificationLog {
+  appName: string;
+  walletName: string;
+  status: 'ignored' | 'blocked_otp';
+  summary: string;
+  reason: string;
+}
+
 export interface NotificationListenerStats {
   queueCount: number;
   blockedCount: number;
@@ -60,7 +81,14 @@ interface NativeNotificationPlugin {
   isEnabled?: () => Promise<{ enabled?: boolean; serviceConnected?: boolean }>;
   openSettings?: () => Promise<void>;
   getInstalledApps?: () => Promise<{ appsJson?: string }>;
-  saveConfig?: (opts: { enabled: boolean; allowedAppsJson: string }) => Promise<{ ok?: boolean; serviceConnected?: boolean }>;
+  saveConfig?: (opts: {
+    enabled: boolean;
+    allowedAppsJson: string;
+    webAppUrl?: string;
+    secretPin?: string;
+    categoriesJson?: string;
+    autoMergeTransfers?: boolean;
+  }) => Promise<{ ok?: boolean; serviceConnected?: boolean }>;
   scanActiveNotifications?: () => Promise<{
     ok?: boolean;
     hasAccess?: boolean;
@@ -68,7 +96,12 @@ interface NativeNotificationPlugin {
     scannedCount?: number;
     queuedCount?: number;
   }>;
-  consumePendingNotifications?: () => Promise<{ notificationsJson?: string; blockedCount?: number }>;
+  consumePendingNotifications?: () => Promise<{
+    notificationsJson?: string;
+    autoRecordedJson?: string;
+    bgLogsJson?: string;
+    blockedCount?: number;
+  }>;
   getStats?: () => Promise<{
     queueCount?: number;
     blockedCount?: number;
@@ -224,8 +257,15 @@ export function saveNotificationSettings(settings: NotificationAutoSettings): vo
   void syncNotificationConfigToNative(settings);
 }
 
+export interface NativeNotificationSyncContext {
+  webAppUrl?: string;
+  secretPin?: string;
+  categories?: Array<{ id: string; name: string; type: string }>;
+}
+
 export async function syncNotificationConfigToNative(
-  settings: NotificationAutoSettings
+  settings: NotificationAutoSettings,
+  context?: NativeNotificationSyncContext
 ): Promise<void> {
   const plugin = getNotificationPlugin();
   if (!plugin?.saveConfig) return;
@@ -233,6 +273,10 @@ export async function syncNotificationConfigToNative(
     await plugin.saveConfig({
       enabled: Boolean(settings.enabled),
       allowedAppsJson: JSON.stringify(settings.allowedApps || {}),
+      ...(context?.webAppUrl !== undefined ? { webAppUrl: context.webAppUrl } : {}),
+      ...(context?.secretPin !== undefined ? { secretPin: context.secretPin } : {}),
+      ...(context?.categories ? { categoriesJson: JSON.stringify(context.categories) } : {}),
+      autoMergeTransfers: settings.autoMergeTransfers !== false,
     });
   } catch {
     // Abaikan pada versi APK lama
@@ -361,34 +405,96 @@ export async function loadInstalledAppsList(): Promise<{
 
 export async function consumeNativePendingNotifications(): Promise<{
   notifications: RawBankNotification[];
+  autoRecorded: AutoRecordedNotificationItem[];
+  bgLogs: BackgroundNotificationLog[];
   blockedCount: number;
 }> {
   const plugin = getNotificationPlugin();
   if (!plugin?.consumePendingNotifications) {
-    return { notifications: [], blockedCount: 0 };
+    return { notifications: [], autoRecorded: [], bgLogs: [], blockedCount: 0 };
   }
   try {
     const res = await plugin.consumePendingNotifications();
     const raw = (res?.notificationsJson || '').trim();
+    const rawAuto = (res?.autoRecordedJson || '').trim();
+    const rawLogs = (res?.bgLogsJson || '').trim();
     const blockedCount = Number(res?.blockedCount || 0) || 0;
-    if (!raw) return { notifications: [], blockedCount };
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return { notifications: [], blockedCount };
-    const notifications: RawBankNotification[] = parsed
-      .filter((item) => Boolean(item) && (typeof item.text === 'string' || typeof item.title === 'string'))
-      .map((item) => ({
-        id: String(item.id || `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
-        packageName: String(item.packageName || ''),
-        appName: String(item.appName || item.packageName || 'Aplikasi Bank'),
-        walletId: String(item.walletId || ''),
-        walletName: String(item.walletName || ''),
-        title: String(item.title || '').trim(),
-        text: String(item.text || '').trim(),
-        postedAt: String(item.postedAt || new Date().toISOString()),
-      }));
-    return { notifications, blockedCount };
+
+    let notifications: RawBankNotification[] = [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        notifications = parsed
+          .filter((item) => Boolean(item) && (typeof item.text === 'string' || typeof item.title === 'string'))
+          .map((item) => ({
+            id: String(item.id || `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+            packageName: String(item.packageName || ''),
+            appName: String(item.appName || item.packageName || 'Aplikasi Bank'),
+            walletId: String(item.walletId || ''),
+            walletName: String(item.walletName || ''),
+            title: String(item.title || '').trim(),
+            text: String(item.text || '').trim(),
+            postedAt: String(item.postedAt || new Date().toISOString()),
+          }));
+      }
+    }
+
+    let autoRecorded: AutoRecordedNotificationItem[] = [];
+    if (rawAuto) {
+      const parsedAuto = JSON.parse(rawAuto);
+      if (Array.isArray(parsedAuto)) {
+        autoRecorded = parsedAuto
+          .filter((item) => Boolean(item) && item.ai && Number(item.ai.amount || 0) > 0)
+          .map((item) => {
+            const cls = String(item.ai.classification || 'expense').toLowerCase();
+            const classification: 'income' | 'expense' | 'transfer' | 'ignore' =
+              cls === 'income' || cls === 'transfer' || cls === 'expense' ? cls : 'ignore';
+            const conf = String(item.ai.confidence || 'medium').toLowerCase();
+            const confidence: 'high' | 'medium' | 'low' =
+              conf === 'high' || conf === 'low' ? conf : 'medium';
+            return {
+              id: String(item.id || `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+              packageName: String(item.packageName || ''),
+              appName: String(item.appName || item.packageName || 'Aplikasi Bank'),
+              walletId: String(item.walletId || ''),
+              walletName: String(item.walletName || ''),
+              title: String(item.title || '').trim(),
+              text: String(item.text || '').trim(),
+              postedAt: String(item.postedAt || new Date().toISOString()),
+              ai: {
+                isTransaction: Boolean(item.ai.isTransaction) && classification !== 'ignore',
+                classification,
+                confidence,
+                amount: Math.round(Number(item.ai.amount || 0)),
+                title: String(item.ai.title || '').trim(),
+                counterparty: String(item.ai.counterparty || '').trim(),
+                categoryId: String(item.ai.categoryId || '').trim(),
+                reason: String(item.ai.reason || 'Dicatat otomatis di latar belakang.'),
+              },
+            };
+          });
+      }
+    }
+
+    let bgLogs: BackgroundNotificationLog[] = [];
+    if (rawLogs) {
+      const parsedLogs = JSON.parse(rawLogs);
+      if (Array.isArray(parsedLogs)) {
+        bgLogs = parsedLogs
+          .filter((l) => Boolean(l) && typeof l.summary === 'string')
+          .map((l) => ({
+            appName: String(l.appName || 'Aplikasi Bank'),
+            walletName: String(l.walletName || ''),
+            status: l.status === 'blocked_otp' ? 'blocked_otp' : 'ignored',
+            summary: String(l.summary || ''),
+            reason: String(l.reason || 'Diabaikan Gemini AI.'),
+          }));
+      }
+    }
+
+    return { notifications, autoRecorded, bgLogs, blockedCount };
   } catch {
-    return { notifications: [], blockedCount: 0 };
+    return { notifications: [], autoRecorded: [], bgLogs: [], blockedCount: 0 };
   }
 }
 

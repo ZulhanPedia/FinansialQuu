@@ -12,6 +12,7 @@ export interface WidgetWalletItem {
 
 export interface WidgetSnapshotPayload {
   totalBalanceText: string;
+  totalBalanceAmount?: number;
   hideBalances: boolean;
   recent: WidgetRecentItem[];
   wallets?: WidgetWalletItem[];

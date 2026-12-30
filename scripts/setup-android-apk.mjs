@@ -72,12 +72,19 @@ if (fs.existsSync(manifestPath)) {
     ].join('\n');
     manifest = manifest.replace('</manifest>', queriesBlock);
   }
+  if (!manifest.includes('android.permission.RECEIVE_BOOT_COMPLETED')) {
+    manifest = manifest.replace(
+      '<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />'
+    );
+  }
   if (!manifest.includes('FinansialQuuNotificationListener')) {
     const notifServiceBlock = [
       '        <service',
       '            android:name=".FinansialQuuNotificationListener"',
       '            android:label="FinansialQuu Auto Catat"',
       '            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"',
+      '            android:stopWithTask="false"',
       '            android:exported="true">',
       '            <intent-filter>',
       '                <action android:name="android.service.notification.NotificationListenerService" />',
@@ -86,6 +93,27 @@ if (fs.existsSync(manifestPath)) {
       '    </application>',
     ].join('\n');
     manifest = manifest.replace('</application>', notifServiceBlock);
+  } else if (!manifest.includes('android:stopWithTask="false"')) {
+    manifest = manifest.replace(
+      'android:name=".FinansialQuuNotificationListener"',
+      'android:name=".FinansialQuuNotificationListener"\n            android:stopWithTask="false"'
+    );
+  }
+  if (!manifest.includes('FinansialQuuNotifBootReceiver')) {
+    const bootReceiverBlock = [
+      '        <receiver',
+      '            android:name=".FinansialQuuNotifBootReceiver"',
+      '            android:enabled="true"',
+      '            android:exported="true">',
+      '            <intent-filter>',
+      '                <action android:name="android.intent.action.BOOT_COMPLETED" />',
+      '                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />',
+      '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />',
+      '            </intent-filter>',
+      '        </receiver>',
+      '    </application>',
+    ].join('\n');
+    manifest = manifest.replace('</application>', bootReceiverBlock);
   }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
@@ -1254,12 +1282,18 @@ const notifListenerPath = path.join(mainJavaDir, 'FinansialQuuNotificationListen
 const notifListenerJava = `package com.zulhanpedia.finansialquu;
 
 import android.app.Notification;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import java.io.BufferedReader;
@@ -1309,7 +1343,10 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     private static final Object STORE_LOCK = new Object();
     private static final Set<String> IN_FLIGHT_IDS = Collections.synchronizedSet(new HashSet<>());
     private static final ExecutorService AI_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler REBIND_HANDLER = new Handler(Looper.getMainLooper());
     private static volatile FinansialQuuNotificationListener activeInstance = null;
+    private static volatile boolean listenerBound = false;
+    private static volatile long lastRebindAtMs = 0L;
 
     private static final Pattern OTP_RE = Pattern.compile(
         "(?i)\\\\b(?:otp|kode\\\\s+verifikasi|verification\\\\s+code|kode\\\\s+rahasia|kode\\\\s+keamanan|mpin|cvv|password|passcode|kata\\\\s+sandi|jangan\\\\s+berikan|jangan\\\\s+bagikan|do\\\\s+not\\\\s+share)\\\\b"
@@ -1322,7 +1359,45 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     }
 
     public static boolean isConnected() {
-        return activeInstance != null;
+        return activeInstance != null && listenerBound;
+    }
+
+    public static boolean hasNotificationAccess(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || flat.isEmpty()) return false;
+            String pkg = ctx.getPackageName();
+            return flat.contains(pkg + "/") || flat.contains(pkg);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static void requestRebindIfAllowed(Context ctx, boolean force) {
+        if (ctx == null) return;
+        Context appCtx = ctx.getApplicationContext();
+        if (!hasNotificationAccess(appCtx)) return;
+        if (isConnected()) return;
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastRebindAtMs) < 4000L) return;
+        lastRebindAtMs = now;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationListenerService.requestRebind(
+                    new ComponentName(appCtx, FinansialQuuNotificationListener.class)
+                );
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static void scheduleDelayedRebind(Context ctx) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        REBIND_HANDLER.removeCallbacksAndMessages(null);
+        REBIND_HANDLER.postDelayed(() -> requestRebindIfAllowed(appCtx, true), 2000L);
+        REBIND_HANDLER.postDelayed(() -> requestRebindIfAllowed(appCtx, true), 8000L);
+        REBIND_HANDLER.postDelayed(() -> requestRebindIfAllowed(appCtx, true), 25000L);
     }
 
     public static Object getStoreLock() {
@@ -1343,6 +1418,7 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
     public void onDestroy() {
         if (activeInstance == this) {
             activeInstance = null;
+            listenerBound = false;
         }
         try {
             getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1350,13 +1426,28 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
                 .putBoolean(KEY_SERVICE_CONNECTED, false)
                 .apply();
         } catch (Exception ignored) {}
+        if (hasNotificationAccess(this)) {
+            requestRebindIfAllowed(this, false);
+            scheduleDelayedRebind(this);
+        }
         super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        if (hasNotificationAccess(this) && !isConnected()) {
+            requestRebindIfAllowed(this, true);
+            scheduleDelayedRebind(this);
+        }
     }
 
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
         activeInstance = this;
+        listenerBound = true;
+        REBIND_HANDLER.removeCallbacksAndMessages(null);
         try {
             getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -1371,6 +1462,7 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
         super.onListenerDisconnected();
         if (activeInstance == this) {
             activeInstance = null;
+            listenerBound = false;
         }
         try {
             getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1378,10 +1470,16 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
                 .putBoolean(KEY_SERVICE_CONNECTED, false)
                 .apply();
         } catch (Exception ignored) {}
+        if (hasNotificationAccess(this)) {
+            requestRebindIfAllowed(this, true);
+            scheduleDelayedRebind(this);
+        }
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
+        activeInstance = this;
+        listenerBound = true;
         processStatusBarNotification(sbn, false);
     }
 
@@ -1970,6 +2068,28 @@ public class FinansialQuuNotificationListener extends NotificationListenerServic
 `;
 fs.writeFileSync(notifListenerPath, notifListenerJava, 'utf8');
 
+const notifBootReceiverPath = path.join(mainJavaDir, 'FinansialQuuNotifBootReceiver.java');
+const notifBootReceiverJava = `package com.zulhanpedia.finansialquu;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class FinansialQuuNotifBootReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            FinansialQuuNotificationListener.requestRebindIfAllowed(context, true);
+        }
+    }
+}
+`;
+fs.writeFileSync(notifBootReceiverPath, notifBootReceiverJava, 'utf8');
+
 const notifPluginPath = path.join(mainJavaDir, 'FinansialQuuNotificationPlugin.java');
 const notifPluginJava = `package com.zulhanpedia.finansialquu;
 
@@ -1994,22 +2114,11 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "FinansialQuuNotification")
 public class FinansialQuuNotificationPlugin extends Plugin {
     private boolean hasNotificationAccess(Context ctx) {
-        String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
-        if (flat == null || flat.isEmpty()) return false;
-        String pkg = ctx.getPackageName();
-        return flat.contains(pkg + "/") || flat.contains(pkg);
+        return FinansialQuuNotificationListener.hasNotificationAccess(ctx);
     }
 
     private void ensureRebind(Context ctx) {
-        if (!hasNotificationAccess(ctx)) return;
-        if (FinansialQuuNotificationListener.isConnected()) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            try {
-                NotificationListenerService.requestRebind(
-                    new ComponentName(ctx, FinansialQuuNotificationListener.class)
-                );
-            } catch (Exception ignored) {}
-        }
+        FinansialQuuNotificationListener.requestRebindIfAllowed(ctx, false);
     }
 
     @PluginMethod
@@ -2141,6 +2250,35 @@ public class FinansialQuuNotificationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void reconnectListener(PluginCall call) {
+        final Context ctx = getContext().getApplicationContext();
+        final boolean allowed = hasNotificationAccess(ctx);
+        if (!allowed) {
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            res.put("hasAccess", false);
+            res.put("serviceConnected", false);
+            call.resolve(res);
+            return;
+        }
+        FinansialQuuNotificationListener.requestRebindIfAllowed(ctx, true);
+        new Thread(() -> {
+            try {
+                for (int i = 0; i < 6; i++) {
+                    if (FinansialQuuNotificationListener.isConnected()) break;
+                    Thread.sleep(250L);
+                }
+            } catch (Exception ignored) {}
+            boolean connected = FinansialQuuNotificationListener.isConnected();
+            JSObject res = new JSObject();
+            res.put("ok", connected);
+            res.put("hasAccess", hasNotificationAccess(ctx));
+            res.put("serviceConnected", connected);
+            call.resolve(res);
+        }).start();
+    }
+
+    @PluginMethod
     public void consumePendingNotifications(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(
             FinansialQuuNotificationListener.PREFS_NAME,
@@ -2190,6 +2328,7 @@ public class FinansialQuuNotificationPlugin extends Plugin {
     @PluginMethod
     public void getStats(PluginCall call) {
         Context ctx = getContext();
+        ensureRebind(ctx);
         SharedPreferences prefs = ctx.getSharedPreferences(
             FinansialQuuNotificationListener.PREFS_NAME,
             Context.MODE_PRIVATE
@@ -2401,6 +2540,12 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         storeWidgetMenuIntent(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        FinansialQuuNotificationListener.requestRebindIfAllowed(this, false);
     }
 
     private void storeWidgetMenuIntent(Intent intent) {

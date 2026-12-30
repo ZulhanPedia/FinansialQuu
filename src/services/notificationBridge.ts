@@ -96,6 +96,11 @@ interface NativeNotificationPlugin {
     scannedCount?: number;
     queuedCount?: number;
   }>;
+  reconnectListener?: () => Promise<{
+    ok?: boolean;
+    hasAccess?: boolean;
+    serviceConnected?: boolean;
+  }>;
   consumePendingNotifications?: () => Promise<{
     notificationsJson?: string;
     autoRecordedJson?: string;
@@ -338,6 +343,33 @@ export async function scanActiveNativeNotifications(): Promise<{
       scannedCount: 0,
       queuedCount: 0,
     };
+  }
+}
+
+export async function reconnectNotificationListener(): Promise<{
+  ok: boolean;
+  hasAccess: boolean;
+  serviceConnected: boolean;
+}> {
+  const plugin = getNotificationPlugin();
+  if (!plugin?.reconnectListener) {
+    const hasAccess = await checkNotificationListenerPermission();
+    const stats = await getNotificationListenerStats();
+    return {
+      ok: Boolean(stats?.serviceConnected),
+      hasAccess,
+      serviceConnected: Boolean(stats?.serviceConnected),
+    };
+  }
+  try {
+    const res = await plugin.reconnectListener();
+    return {
+      ok: Boolean(res?.ok),
+      hasAccess: Boolean(res?.hasAccess),
+      serviceConnected: Boolean(res?.serviceConnected),
+    };
+  } catch {
+    return { ok: false, hasAccess: false, serviceConnected: false };
   }
 }
 

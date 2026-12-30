@@ -34,6 +34,7 @@ import {
   NotificationListenerStats,
   OfflineNotificationQueueItem,
   openNotificationListenerSettings,
+  reconnectNotificationListener,
   scanActiveNativeNotifications,
 } from '../services/notificationBridge';
 
@@ -105,6 +106,7 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
   const [hasPermission, setHasPermission] = useState(false);
   const [listenerStats, setListenerStats] = useState<NotificationListenerStats | null>(null);
   const [scanningActive, setScanningActive] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [apps, setApps] = useState<InstalledAppItem[]>([]);
   const [appsSource, setAppsSource] = useState<'native' | 'preset'>('preset');
   const [loadingApps, setLoadingApps] = useState(true);
@@ -136,8 +138,35 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
       setApps(appRes.apps);
       setAppsSource(appRes.source);
       setListenerStats(stats);
+      if (isNative && perm && stats && !stats.serviceConnected) {
+        const rec = await reconnectNotificationListener();
+        setListenerStats((prev) =>
+          prev ? { ...prev, serviceConnected: rec.serviceConnected } : prev
+        );
+      }
     } finally {
       setLoadingApps(false);
+    }
+  };
+
+  const handleReconnectListener = async () => {
+    setReconnecting(true);
+    try {
+      const rec = await reconnectNotificationListener();
+      setHasPermission(rec.hasAccess);
+      const stats = await getNotificationListenerStats();
+      if (stats) {
+        setListenerStats({ ...stats, serviceConnected: rec.serviceConnected || stats.serviceConnected });
+      }
+      if (!rec.hasAccess) {
+        onNotify('Izin Akses Notifikasi HP belum aktif. Ketuk "Buka Izin HP".');
+      } else if (rec.serviceConnected) {
+        onNotify('Layanan pembaca notifikasi berhasil terhubung kembali.');
+      } else {
+        onNotify('Android belum menyambungkan ulang. Coba matikan lalu nyalakan lagi izin HP dan pastikan Mulai Otomatis aktif.');
+      }
+    } finally {
+      setReconnecting(false);
     }
   };
 
@@ -387,24 +416,41 @@ export const NotificationAutoView: React.FC<NotificationAutoViewProps> = ({
         </div>
 
         {isNative && listenerStats && (
-          <div className="px-2.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70 text-[11px] text-zinc-600 dark:text-zinc-300 space-y-0.5">
-            <div className="flex items-center justify-between gap-2">
-              <span>
-                Layanan latar:{' '}
-                <strong
-                  className={
-                    listenerStats.serviceConnected
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                  }
-                >
-                  {listenerStats.serviceConnected ? 'Terhubung' : 'Belum terhubung (coba aktifkan ulang izin HP)'}
-                </strong>
-              </span>
-              <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
+          <div className="px-2.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200/70 dark:border-zinc-700/70 text-[11px] text-zinc-600 dark:text-zinc-300 space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span>
+                  Layanan latar:{' '}
+                  <strong
+                    className={
+                      listenerStats.serviceConnected
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }
+                  >
+                    {listenerStats.serviceConnected ? 'Terhubung' : 'Belum terhubung'}
+                  </strong>
+                </span>
+              </div>
+              <span className="tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
                 Terpantau {listenerStats.totalSeen} · Antre {listenerStats.totalQueued}
               </span>
             </div>
+            {hasPermission && !listenerStats.serviceConnected && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-200/60 dark:border-zinc-700/60">
+                <p className="text-[10.5px] text-amber-700 dark:text-amber-400 leading-snug">
+                  Di HP Xiaomi/HyperOS/OPPO/Vivo, aktifkan juga <strong>Mulai Otomatis</strong> &amp; kunci app di Recent Apps.
+                </p>
+                <button
+                  type="button"
+                  disabled={reconnecting}
+                  onClick={() => void handleReconnectListener()}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[10.5px] font-semibold shrink-0"
+                >
+                  {reconnecting ? 'Menyambung...' : 'Sambungkan'}
+                </button>
+              </div>
+            )}
             {listenerStats.lastSeenApp && (
               <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
                 Terakhir: <strong className="text-zinc-700 dark:text-zinc-200">{listenerStats.lastSeenApp}</strong> — {listenerStats.lastSeenStatus}

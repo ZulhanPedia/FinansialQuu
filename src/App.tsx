@@ -1975,6 +1975,21 @@ export function App() {
         biometricEnabled={Boolean(state.preferences.biometricEnabled)}
         userName={state.preferences.userName}
         onUnlock={() => setIsUnlocked(true)}
+        onSwitchAccount={() => {
+          setIsUnlocked(false);
+          setState((prev) => ({
+            ...prev,
+            preferences: {
+              ...prev.preferences,
+              userName: 'Belum Login',
+              userEmail: '',
+              username: '',
+              authHash: '',
+              isLoggedIn: false,
+            },
+          }));
+          showToast('Silakan masuk kembali dengan akun Anda.');
+        }}
       />
     );
   }
